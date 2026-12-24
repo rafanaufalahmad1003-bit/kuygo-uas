@@ -226,6 +226,32 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     ],
                   ),
 
+                  const SizedBox(height: 8),
+
+                  // ── Masuk Link ──
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Sudah punya akun? ',
+                        style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                      ),
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.pushNamed(context, AppConstants.loginRoute);
+                        },
+                        child: const Text(
+                          'Masuk',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.accentBlue,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
                   const SizedBox(height: 20),
                 ],
               ),
