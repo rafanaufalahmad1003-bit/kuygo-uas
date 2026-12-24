@@ -2,6 +2,16 @@
 
 Project UAS Pemrograman Web / Mobile: aplikasi **KuyGo Passenger** dan **KuyGo Driver** (Flutter) dengan backend **Laravel 10 + MySQL/MariaDB**, terhubung ke **Firebase**, dan **Admin Dashboard web**.
 
+## Live demo (Railway)
+
+Backend Laravel + MySQL sudah di-host di Railway: **https://kuygo-backend-production.up.railway.app**
+
+- API: `https://kuygo-backend-production.up.railway.app/api` (header `X-API-KEY: kuygo-dev-token-2026`)
+- Admin dashboard: **https://kuygo-backend-production.up.railway.app/admin** — login `admin@kuygo.id` / `admin12345`
+- APK di halaman release `v1.0.0` sudah di-build dengan URL Railway ini, jadi teman cukup install APK di HP/emulator untuk mencoba aplikasi tanpa setup backend lokal.
+- Backend dibangun dari `kuygo_backend/Dockerfile` (Apache + PHP 8.1 + `pdo_mysql`), database memakai service MySQL Railway, dan variabel (APP_KEY, kredensial Midtrans sandbox, service account FCM) diisi lewat Railway Variables — tidak ada di repo.
+- Catatan: Railway trial dapat menidurkan layanan saat idle; request pertama bisa lambat beberapa detik.
+
 ## Pemenuhan Syarat UAS
 
 | Syarat | Implementasi |

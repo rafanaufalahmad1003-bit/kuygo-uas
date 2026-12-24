@@ -24,6 +24,15 @@ Backend Laravel 10 untuk aplikasi KuyGo: database MariaDB/MySQL, REST API JSON, 
 - **Seeder** data contoh: 1 admin, 6 penumpang, 5 driver, 12 pesanan
 - **Feature test** PHPUnit (30 test, 181 assertion) memakai SQLite in-memory
 
+## Deploy Docker / Railway
+
+Repo ini menyertakan `Dockerfile`, `docker/` (Apache listen `$PORT`, entrypoint `config:clear`, `migrate --force`, seed bila database kosong, `storage:link`), dan `railway.json`.
+
+- Live: **https://kuygo-backend-production.up.railway.app** (API `/api`, admin `/admin`)
+- Service Railway: `kuygo-backend` + database MySQL (variabel `DB_HOST=${{MySQL.MYSQLHOST}}` dst.), `APP_ENV=production`, `APP_DEBUG=false`, `LOG_CHANNEL=stderr`, `APP_URL`/`ASSET_URL` diisi domain Railway.
+- Kredensial sensitif diisi lewat Railway Variables: `APP_KEY`, `MIDTRANS_SERVER_KEY`, `FIREBASE_SERVICE_ACCOUNT` (isi JSON service account).
+- Deploy ulang manual: `railway up -s kuygo-backend --ci` dari folder `kuygo_backend`.
+
 ## Kebutuhan
 
 - PHP >= 8.1 (XAMPP: `C:\xampp\php\php.exe`)
