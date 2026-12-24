@@ -166,7 +166,9 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       );
       if (!mounted) return;
 
-      final order = await ApiService.instance.fetchOrder(orderId);
+      final synced = await ApiService.instance.syncPaymentStatus(orderId);
+      if (!mounted) return;
+      final order = synced ?? await ApiService.instance.fetchOrder(orderId);
       if (!mounted) return;
       if (order?['payment_status'] == 'paid') {
         _goToSuccess(chosen, totalText, booking);

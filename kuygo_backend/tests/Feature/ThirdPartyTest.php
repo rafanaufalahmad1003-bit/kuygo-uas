@@ -155,6 +155,63 @@ class ThirdPartyTest extends TestCase
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'payment_status' => 'paid']);
     }
 
+    public function test_payment_sync_checks_midtrans_status_and_marks_order_paid(): void
+    {
+        config(['services.midtrans.server_key' => 'SB-Mid-server-TEST']);
+        $order = $this->makeOrder();
+        $payment = $order->payments()->create([
+            'method' => 'qris',
+            'amount' => 14000,
+            'status' => 'pending',
+        ]);
+        $midtransOrderId = $order->order_code.'-P'.$payment->id;
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/'.$midtransOrderId.'/status' => Http::response([
+                'transaction_status' => 'settlement',
+                'payment_type' => 'qris',
+            ], 200),
+        ]);
+
+        $this->withHeaders($this->auth())
+            ->postJson("/api/orders/{$order->id}/payments/sync")
+            ->assertOk()
+            ->assertJsonPath('data.order.payment_status', 'paid')
+            ->assertJsonPath('data.order.payment_method', 'qris');
+
+        $this->assertDatabaseHas('payments', [
+            'id' => $payment->id,
+            'status' => 'paid',
+            'method' => 'qris',
+        ]);
+    }
+
+    public function test_payment_sync_marks_expired_payment_failed(): void
+    {
+        config(['services.midtrans.server_key' => 'SB-Mid-server-TEST']);
+        $order = $this->makeOrder();
+        $payment = $order->payments()->create([
+            'method' => 'gopay',
+            'amount' => 14000,
+            'status' => 'pending',
+        ]);
+        $midtransOrderId = $order->order_code.'-P'.$payment->id;
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/'.$midtransOrderId.'/status' => Http::response([
+                'transaction_status' => 'expire',
+                'payment_type' => 'gopay',
+            ], 200),
+        ]);
+
+        $this->withHeaders($this->auth())
+            ->postJson("/api/orders/{$order->id}/payments/sync")
+            ->assertOk()
+            ->assertJsonPath('data.order.payment_status', 'unpaid');
+
+        $this->assertDatabaseHas('payments', ['id' => $payment->id, 'status' => 'failed']);
+    }
+
     public function test_shipping_rates_simulated_when_rajaongkir_not_configured(): void
     {
         config(['services.rajaongkir.api_key' => '']);

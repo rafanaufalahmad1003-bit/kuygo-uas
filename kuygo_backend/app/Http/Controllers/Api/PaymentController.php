@@ -76,6 +76,35 @@ class PaymentController extends Controller
         ]);
     }
 
+    public function syncStatus(Order $order, MidtransService $midtrans): JsonResponse
+    {
+        if ($order->payment_status !== 'paid') {
+            $payment = $order->payments()->where('status', 'pending')->latest()->first();
+
+            if ($payment && $midtrans->isConfigured()) {
+                $midtransOrderId = $order->order_code.'-P'.$payment->id;
+                $status = $midtrans->transactionStatus($midtransOrderId);
+                $transactionStatus = (string) ($status['transaction_status'] ?? '');
+                $method = $midtrans->mapPaymentType($status['payment_type'] ?? null);
+
+                if (in_array($transactionStatus, ['capture', 'settlement'], true)) {
+                    $payment->update(['status' => 'paid', 'paid_at' => now(), 'method' => $method]);
+                    $order->update(['payment_method' => $method, 'payment_status' => 'paid']);
+                } elseif (in_array($transactionStatus, ['deny', 'cancel', 'expire', 'failure'], true)) {
+                    $payment->update(['status' => 'failed', 'method' => $method]);
+                }
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Status pembayaran diperbarui',
+            'data' => [
+                'order' => $order->fresh(['passenger', 'driver', 'payments']),
+            ],
+        ]);
+    }
+
     public function midtransNotification(Request $request, MidtransService $midtrans): JsonResponse
     {
         $payload = $request->all();

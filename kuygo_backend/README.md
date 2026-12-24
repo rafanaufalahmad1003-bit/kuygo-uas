@@ -9,7 +9,7 @@ Backend Laravel 10 untuk aplikasi KuyGo: database MariaDB/MySQL, REST API JSON, 
   - Ringkasan statistik (`stats`)
   - Filter pencarian (`q`), filter status, filter `passenger_id`/`driver_id` pada pesanan, dan paginasi 20 baris per halaman
 - **Integrasi pihak ketiga** (aktif otomatis bila key diisi di `.env`; tanpa key memakai mode simulasi/fallback agar demo tetap jalan):
-  - **Midtrans Snap** (pembayaran otomatis GoPay/DANA/QRIS/VA bank + webhook notification bertanda tangan SHA-512)
+  - **Midtrans Snap** (pembayaran otomatis GoPay/DANA/QRIS/VA bank, sinkronisasi status transaksi, dan webhook notification bertanda tangan SHA-512)
   - **RajaOngkir / Komerce** (tarif ekspedisi JNE, J&T, SiCepat, AnterAja, POS)
   - **Google Maps Platform** (Geocoding & Directions; fallback Nominatim OpenStreetMap dan estimasi jarak)
   - **Firebase Cloud Messaging (HTTP v1)** — push notification otomatis: order baru dikirim ke driver, perubahan status order dikirim ke penumpang. Token perangkat didaftarkan aplikasi lewat `POST /api/device-tokens`. Tanpa service account, pengiriman disimulasikan dan dicatat ke log
@@ -22,7 +22,7 @@ Backend Laravel 10 untuk aplikasi KuyGo: database MariaDB/MySQL, REST API JSON, 
   - Foto dokumen driver diunggah aplikasi ke backend (`POST /api/driver-documents`) dan disimpan di `storage/app/public/driver-docs`
 - **Database** 5 tabel: `passengers`, `drivers`, `orders`, `payments`, `device_tokens` (+ tabel bawaan Laravel `users` untuk admin)
 - **Seeder** data contoh: 1 admin, 6 penumpang, 5 driver, 12 pesanan
-- **Feature test** PHPUnit (28 test, 174 assertion) memakai SQLite in-memory
+- **Feature test** PHPUnit (30 test, 181 assertion) memakai SQLite in-memory
 
 ## Kebutuhan
 
@@ -116,6 +116,7 @@ Tanpa header / token salah akan mendapat `401`:
 | PUT/PATCH | `/orders/{id}` | Ubah pesanan |
 | DELETE | `/orders/{id}` | Hapus pesanan (pembayaran ikut terhapus) |
 | POST | `/orders/{id}/payments/snap` | Minta transaksi Midtrans Snap (`{"method":"gopay\|dana\|transfer_bank"}`); tanpa key Midtrans langsung menandai lunas (mode simulasi) |
+| POST | `/orders/{id}/payments/sync` | Cek status transaksi terakhir langsung ke Midtrans Core API lalu perbarui `payments`/`orders` (pengganti webhook saat backend berjalan lokal) |
 | POST | `/payments/midtrans/notification` | Webhook Midtrans (tanpa `X-API-KEY`, diverifikasi lewat signature SHA-512) |
 | POST | `/shipping/rates` | Tarif ekspedisi (`origin`, `destination`, `weight` gram, `courier` opsional) |
 | GET | `/maps/places?q=` | Pencarian tempat (Google Geocoding, fallback Nominatim) |
@@ -163,7 +164,7 @@ FIREBASE_PROJECT_ID=kuy-go-project
 FIREBASE_SERVICE_ACCOUNT=
 ```
 
-- **Midtrans**: alur `POST /orders/{id}/payments/snap` membuat baris `payments` berstatus `pending`, lalu memanggil Snap API dengan `order_id = {order_code}-P{payment_id}`. Aplikasi Flutter membuka `redirect_url` di WebView; setelah pembayaran selesai Midtrans memanggil webhook `POST /payments/midtrans/notification` (signature `sha512(order_id.status_code.gross_amount.server_key)`), yang mengubah `payments.status` dan `orders.payment_status` menjadi `paid`. Untuk demo webhook di lokal, ekspos server dengan ngrok/cloudflared lalu isi URL notification di dashboard Midtrans (`https://<domain>/api/payments/midtrans/notification`).
+- **Midtrans**: alur `POST /orders/{id}/payments/snap` membuat baris `payments` berstatus `pending`, lalu memanggil Snap API dengan `order_id = {order_code}-P{payment_id}`. Aplikasi Flutter membuka `redirect_url` di WebView; setelah pembayaran selesai Midtrans memanggil webhook `POST /payments/midtrans/notification` (signature `sha512(order_id.status_code.gross_amount.server_key)`), yang mengubah `payments.status` dan `orders.payment_status` menjadi `paid`. Karena webhook tidak bisa menjangkau backend lokal (`127.0.0.1`), aplikasi Flutter memanggil `POST /orders/{id}/payments/sync` setelah WebView tertutup: backend menanyakan status transaksi ke Midtrans Core API (`/v2/{order_id}/status`) dan menandai lunas bila `capture`/`settlement`, atau gagal bila `expire`/`cancel`/`deny`/`failure`. Untuk produksi, ekspos server dengan domain publik lalu isi URL notification di dashboard Midtrans (`https://<domain>/api/payments/midtrans/notification`).
 - **RajaOngkir**: `/shipping/rates` mencari ID kota tujuan lalu memanggil `/calculate/domestic-cost` (form: origin, destination, weight, courier) dengan header `key`. Tanpa key, dipakai katalog tarif simulasi (JNE OKE/REG, J&T EZ, SiCepat REG/BEST, AnterAja REG, POS Kilat Khusus).
 - **Google Maps**: `/maps/places` memakai Geocoding API; `/maps/directions` memakai Directions API. Tanpa key, pencarian memakai Nominatim OpenStreetMap dan rute memakai estimasi haversine × 1,3.
 - **Firebase Cloud Messaging**: unduh service account dari Firebase Console → Project settings → Service accounts → Generate new private key, simpan sebagai `storage/app/firebase/service-account.json` (atau isi path/JSON-nya di `FIREBASE_SERVICE_ACCOUNT`). `FcmService` menandatangani JWT RS256, mengambil access token OAuth2, lalu mengirim ke `https://fcm.googleapis.com/v1/projects/{project_id}/messages:send`. Pemicu: `POST /api/orders` (role `driver`) dan perubahan `status` order lewat API maupun admin (role `passenger`). Bila kredensial belum ada, pengiriman disimulasikan ke log (`simulated: true`, tidak ada request keluar).
@@ -189,7 +190,7 @@ Aplikasi Flutter (`kuygo_passenger_app`) memakai `ApiService` singleton untuk se
 | Perjalanan berjalan | `PATCH /orders/{id}` status `on_trip` |
 | Selesaikan perjalanan | `PATCH /orders/{id}` status `completed` |
 | Bayar tunai | `PATCH /orders/{id}` `payment_status=paid` (backend mencatat baris `payments`) |
-| Bayar non-tunai (GoPay/DANA/Transfer) | `POST /orders/{id}/payments/snap` → buka `redirect_url` di WebView → `GET /orders/{id}` untuk cek status; webhook Midtrans mengonfirmasi lunas |
+| Bayar non-tunai (GoPay/DANA/Transfer) | `POST /orders/{id}/payments/snap` → buka `redirect_url` di WebView → `POST /orders/{id}/payments/sync` untuk cek status ke Midtrans (fallback `GET /orders/{id}`); webhook Midtrans juga mengonfirmasi lunas |
 | KuyGo Kirim (ekspedisi) | `POST /shipping/rates` lalu `POST /orders` dengan `ride_type` `KuyGo Kirim - JNE REG` |
 | Pencarian lokasi | `GET /maps/places?q=` (fallback Nominatim di aplikasi bila backend kosong) |
 | Jarak & durasi rute | `GET /maps/directions` di halaman Pilih Layanan |
@@ -223,7 +224,7 @@ Catatan:
 C:\xampp\php\php.exe artisan test
 ```
 
-Test memakai SQLite in-memory (`phpunit.xml`), jadi tidak mengubah data di MariaDB. Total 28 test / 174 assertion (termasuk `ThirdPartyTest` untuk Midtrans, RajaOngkir, Google Maps, `FcmTest` untuk registrasi token + pengiriman HTTP v1 dengan `Http::fake`, dan test upload dokumen driver).
+Test memakai SQLite in-memory (`phpunit.xml`), jadi tidak mengubah data di MariaDB. Total 30 test / 181 assertion (termasuk `ThirdPartyTest` untuk Midtrans, RajaOngkir, Google Maps, `FcmTest` untuk registrasi token + pengiriman HTTP v1 dengan `Http::fake`, dan test upload dokumen driver).
 
 ## Catatan
 

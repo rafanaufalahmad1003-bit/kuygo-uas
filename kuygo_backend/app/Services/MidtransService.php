@@ -19,6 +19,32 @@ class MidtransService
             : 'https://app.sandbox.midtrans.com';
     }
 
+    public function apiBaseUrl(): string
+    {
+        return config('services.midtrans.is_production')
+            ? 'https://api.midtrans.com'
+            : 'https://api.sandbox.midtrans.com';
+    }
+
+    /**
+     * Cek status transaksi langsung ke API Midtrans (dipakai saat webhook
+     * tidak bisa menjangkau backend lokal).
+     */
+    public function transactionStatus(string $midtransOrderId): ?array
+    {
+        $serverKey = (string) config('services.midtrans.server_key');
+        if ($serverKey === '') {
+            return null;
+        }
+
+        $response = Http::withBasicAuth($serverKey, '')
+            ->acceptJson()
+            ->timeout(15)
+            ->get($this->apiBaseUrl().'/v2/'.$midtransOrderId.'/status');
+
+        return $response->successful() ? $response->json() : null;
+    }
+
     /**
      * Buat transaksi Snap dan kembalikan token + redirect_url.
      * Mengembalikan null bila Midtrans menolak / gagal dihubungi.

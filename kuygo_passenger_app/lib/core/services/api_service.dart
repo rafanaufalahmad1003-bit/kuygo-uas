@@ -262,6 +262,15 @@ class ApiService {
     );
   }
 
+  /// Minta backend mengecek status transaksi Midtrans langsung ke API
+  /// (pengganti webhook saat backend berjalan di lokal).
+  Future<Map<String, dynamic>?> syncPaymentStatus(int orderId) async {
+    final res = await _send('POST', '/orders/$orderId/payments/sync');
+    final data = res?['data'];
+    final order = data is Map<String, dynamic> ? data['order'] : null;
+    return order is Map<String, dynamic> ? order : null;
+  }
+
   Future<Map<String, dynamic>?> fetchOrder(int orderId) async {
     final res = await _send('GET', '/orders/$orderId');
     final data = res?['data'];

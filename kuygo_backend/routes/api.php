@@ -23,6 +23,7 @@ Route::middleware(ApiToken::class)->group(function () {
     Route::apiResource('orders', OrderController::class);
 
     Route::post('/orders/{order}/payments/snap', [PaymentController::class, 'createSnap']);
+    Route::post('/orders/{order}/payments/sync', [PaymentController::class, 'syncStatus']);
 
     Route::post('/shipping/rates', [ShippingController::class, 'rates']);
 
