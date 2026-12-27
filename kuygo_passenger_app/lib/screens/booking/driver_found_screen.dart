@@ -122,7 +122,21 @@ class DriverFoundScreen extends StatelessWidget {
                             label: 'Chat',
                             color: AppColors.primaryDark,
                             onTap: () {
-                              Navigator.pushNamed(context, AppConstants.chatRoute);
+                              final booking = RideBookingStore.instance;
+                              final sessionId = booking.firestoreOrderId != null
+                                  ? 'order_${booking.firestoreOrderId}'
+                                  : null;
+                              Navigator.pushNamed(
+                                context,
+                                AppConstants.chatRoute,
+                                arguments: {
+                                  'driverName': booking.driverName,
+                                  'vehicleInfo': booking.vehicleInfo,
+                                  'plateNumber': booking.plateNumber,
+                                  'sessionId': sessionId,
+                                  'routeLabel': booking.routeLabel,
+                                },
+                              );
                             },
                           ),
                         ],

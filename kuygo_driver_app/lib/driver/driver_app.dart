@@ -7,7 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import '../core/services/api_service.dart';
 import '../core/services/chat_history_store.dart';
 import '../core/services/firebase_service.dart';
@@ -549,20 +549,35 @@ class _MapMockState extends State<MapMock> {
 
 // ───────── Splash ─────────
 Future<void> _loadDriverProfileFromFirestore(String? uid) async {
+  // Selalu sinkronkan dari akun Firebase Auth aktif dulu agar tidak jatuh ke dummy.
+  final user = FirebaseService.instance.currentUser;
+  if (user != null) {
+    final authName = (user.displayName ?? '').trim();
+    final authEmail = (user.email ?? '').trim();
+    final authPhone = (user.phoneNumber ?? '').trim();
+    if (authName.isNotEmpty) {
+      driverProfile.name = authName;
+    } else if (authEmail.contains('@')) {
+      driverProfile.name = authEmail.split('@').first;
+    }
+    if (authEmail.isNotEmpty) driverProfile.email = authEmail;
+    if (authPhone.isNotEmpty) driverProfile.phone = authPhone;
+  }
+
   final data = await FirebaseService.instance.getDriverProfile(uid);
   if (data == null) return;
   final birth = data['birthDate'] is Map ? data['birthDate'] as Map : const {};
   final vehicle = data['vehicle'] is Map ? data['vehicle'] as Map : const {};
   final docs = data['documents'] is Map ? data['documents'] as Map : const {};
 
-  if ((data['name'] ?? '').toString().isNotEmpty) {
-    driverProfile.name = data['name'].toString();
+  if ((data['name'] ?? '').toString().trim().isNotEmpty) {
+    driverProfile.name = data['name'].toString().trim();
   }
-  if ((data['email'] ?? '').toString().isNotEmpty) {
-    driverProfile.email = data['email'].toString();
+  if ((data['email'] ?? '').toString().trim().isNotEmpty) {
+    driverProfile.email = data['email'].toString().trim();
   }
-  if ((data['phone'] ?? '').toString().isNotEmpty) {
-    driverProfile.phone = data['phone'].toString();
+  if ((data['phone'] ?? '').toString().trim().isNotEmpty) {
+    driverProfile.phone = data['phone'].toString().trim();
   }
   if ((data['bio'] ?? '').toString().isNotEmpty) {
     driverProfile.bio = data['bio'].toString();
@@ -2092,11 +2107,35 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildIncomingOrders() {
     final stream = FirebaseService.instance.watchSearchingOrders();
-    if (stream == null) return const SizedBox.shrink();
+    if (stream == null) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 14),
+        child: Box(
+          Text(
+            'Firebase belum siap. Pastikan HP terhubung internet & sudah login akun Driver.',
+            style: TextStyle(color: red, fontSize: 12),
+          ),
+          color: Color(0xFFFFF1F1),
+        ),
+      );
+    }
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: stream,
       builder: (context, snapshot) {
-        final docs = snapshot.data?.docs ?? const [];
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Box(
+              Text(
+                'Gagal memuat order masuk: ${snapshot.error}',
+                style: const TextStyle(color: red, fontSize: 12),
+              ),
+              color: const Color(0xFFFFF1F1),
+            ),
+          );
+        }
+        final docs = (snapshot.data?.docs ?? const []).toList()
+          ..sort((a, b) => _chatTimestampMillis(b).compareTo(_chatTimestampMillis(a)));
         if (docs.isEmpty) {
           return const Padding(
             padding: EdgeInsets.only(top: 14),
@@ -2122,104 +2161,126 @@ class _HomePageState extends State<HomePage> {
           );
         }
 
-        final doc = docs.first;
-        final d = doc.data();
-        final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
-        final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
-        final fareText = (d['fareText'] ?? rp(kOrder.fare)).toString();
-        final rideType = (d['rideType'] ?? 'KuyRide Motor').toString();
-        final distKm = d['distanceKm'] is num
-            ? (d['distanceKm'] as num).toStringAsFixed(1)
-            : '${kOrder.km}';
+        return Column(
+          children: docs.take(3).map((doc) {
+            final d = doc.data();
+            final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
+            final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
+            final fareText = (d['fareText'] ?? rp(kOrder.fare)).toString();
+            final rideType = (d['rideType'] ?? 'KuyRide Motor').toString();
+            final passengerName = (d['passengerName'] ?? 'Penumpang').toString();
+            final distKm = d['distanceKm'] is num
+                ? (d['distanceKm'] as num).toStringAsFixed(1)
+                : '${kOrder.km}';
 
-        return Padding(
-          padding: const EdgeInsets.only(top: 14),
-          child: Box(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            return Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Box(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE6F7EE),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        'Order Masuk • $rideType',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF2EB872),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE6F7EE),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Order Masuk • $rideType',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF2EB872),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Text(
+                          fareText,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: navy,
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 6),
                     Text(
-                      fareText,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: navy,
-                      ),
+                      'Penumpang: $passengerName',
+                      style: const TextStyle(fontSize: 12, color: grey, fontWeight: FontWeight.w600),
                     ),
+                    const SizedBox(height: 8),
+                    RouteInfo(pickup, dest, pickLabel: 'Jarak • $distKm km'),
+                    const SizedBox(height: 12),
+                    Btn('Terima Order', () async {
+                      final ok = await FirebaseService.instance.acceptOrder(
+                        orderDocId: doc.id,
+                        driverName: driverProfile.name,
+                        vehicleInfo: driverProfile.vehicleBrand,
+                        plateNumber: driverProfile.plateNumber,
+                      );
+                      if (!mounted) return;
+                      if (ok) {
+                        activeOrderDocId = doc.id;
+                        activeOrderCode = (d['orderCode'] ?? '').toString();
+                        final fareNum = _parseRupiah(fareText);
+                        final parsedKm = d['distanceKm'] is num
+                            ? (d['distanceKm'] as num).toDouble()
+                            : kOrder.km;
+                        final parsedMin = d['durationMinutes'] is num
+                            ? (d['durationMinutes'] as num).toInt()
+                            : kOrder.minutes;
+                        activeOrder = Order(
+                          pickup,
+                          (d['pickupAddress'] ?? '').toString(),
+                          dest,
+                          (d['destinationAddress'] ?? '').toString(),
+                          passengerName,
+                          (d['passengerPhone'] ?? '').toString(),
+                          parsedKm,
+                          parsedMin,
+                          fareNum > 0 ? fareNum : kOrder.fare,
+                        );
+                        if (d['pickupLat'] is num && d['pickupLng'] is num) {
+                          activePickupCoords = LatLng(
+                            (d['pickupLat'] as num).toDouble(),
+                            (d['pickupLng'] as num).toDouble(),
+                          );
+                        }
+                        if (d['destLat'] is num && d['destLng'] is num) {
+                          activeDestCoords = LatLng(
+                            (d['destLat'] as num).toDouble(),
+                            (d['destLng'] as num).toDouble(),
+                          );
+                        }
+                        // Sinkronkan ruang chat real-time agar langsung tersambung ke Passenger
+                        unawaited(FirebaseService.instance.syncChatSession(
+                          sessionId: 'order_${doc.id}',
+                          driverName: driverProfile.name,
+                          passengerName: passengerName,
+                          vehicleInfo: driverProfile.vehicleBrand,
+                          plateNumber: driverProfile.plateNumber,
+                          route: '$pickup ➔ $dest',
+                        ));
+                        go(context, const StartTripPage());
+                      } else {
+                        toast(context, 'Gagal menerima order. Coba lagi.');
+                      }
+                    }),
                   ],
                 ),
-                const SizedBox(height: 10),
-                RouteInfo(pickup, dest, pickLabel: 'Jarak • $distKm km'),
-                const SizedBox(height: 12),
-                Btn('Terima Order', () async {
-                  final ok = await FirebaseService.instance.acceptOrder(
-                    orderDocId: doc.id,
-                    driverName: driverProfile.name,
-                    vehicleInfo: driverProfile.vehicleBrand,
-                    plateNumber: driverProfile.plateNumber,
-                  );
-                  if (!mounted) return;
-                  if (ok) {
-                    activeOrderDocId = doc.id;
-                    activeOrderCode = (d['orderCode'] ?? '').toString();
-                    final fareNum = _parseRupiah(fareText);
-                    final parsedKm = d['distanceKm'] is num
-                        ? (d['distanceKm'] as num).toDouble()
-                        : kOrder.km;
-                    final parsedMin = d['durationMinutes'] is num
-                        ? (d['durationMinutes'] as num).toInt()
-                        : kOrder.minutes;
-                    activeOrder = Order(
-                      pickup,
-                      (d['pickupAddress'] ?? '').toString(),
-                      dest,
-                      (d['destinationAddress'] ?? '').toString(),
-                      (d['passengerName'] ?? 'Penumpang').toString(),
-                      (d['passengerPhone'] ?? '').toString(),
-                      parsedKm,
-                      parsedMin,
-                      fareNum > 0 ? fareNum : kOrder.fare,
-                    );
-                    if (d['pickupLat'] is num && d['pickupLng'] is num) {
-                      activePickupCoords = LatLng(
-                        (d['pickupLat'] as num).toDouble(),
-                        (d['pickupLng'] as num).toDouble(),
-                      );
-                    }
-                    if (d['destLat'] is num && d['destLng'] is num) {
-                      activeDestCoords = LatLng(
-                        (d['destLat'] as num).toDouble(),
-                        (d['destLng'] as num).toDouble(),
-                      );
-                    }
-                    go(context, const StartTripPage());
-                  } else {
-                    toast(context, 'Gagal menerima order. Coba lagi.');
-                  }
-                }),
-              ],
-            ),
-            color: const Color(0xFFF4F8FF),
-          ),
+                color: const Color(0xFFF4F8FF),
+              ),
+            );
+          }).toList(),
         );
       },
     );
@@ -2476,7 +2537,27 @@ class StartTripPage extends StatelessWidget {
             const SizedBox(height: 14),
             Row(children: [
               Expanded(
-                child: Btn('Chat', () => go(c, const ChatListPage(back: true)), outline: true),
+                child: Btn(
+                  'Chat',
+                  () {
+                    if (activeOrderDocId != null &&
+                        activeOrderDocId!.isNotEmpty) {
+                      final session = ChatSession(
+                        id: 'order_$activeOrderDocId',
+                        driverName: driverProfile.name,
+                        passengerName: activeOrder.passenger,
+                        vehicleInfo: driverProfile.vehicleBrand,
+                        plateNumber: driverProfile.plateNumber,
+                        route: '${activeOrder.pickup} ➔ ${activeOrder.dest}',
+                        createdAt: DateTime.now(),
+                      );
+                      go(c, ChatRoomPage(activeOrder.passenger, session: session));
+                    } else {
+                      go(c, const ChatListPage(back: true));
+                    }
+                  },
+                  outline: true,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(child: Btn('Telepon', () => go(c, CallPage(activeOrder.passenger)), outline: true)),

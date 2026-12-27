@@ -1,13 +1,15 @@
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/chat_history_store.dart';
+import '../../core/services/firebase_service.dart';
 import '../../core/widgets/curved_navy_header.dart';
 
 /// ─────────────────────────────────────────────────────────────────────────────
 /// ChatHistoryScreen – Daftar Riwayat Chat Penumpang ↔ Driver
-/// Menampilkan semua sesi chat dengan preview pesan terakhir.
-/// Tap untuk membuka kembali percakapan lama.
+/// Terhubung real-time ke Cloud Firestore (`chats`), fallback lokal bila offline.
 /// ─────────────────────────────────────────────────────────────────────────────
 class ChatHistoryScreen extends StatefulWidget {
   const ChatHistoryScreen({super.key});
@@ -17,15 +19,87 @@ class ChatHistoryScreen extends StatefulWidget {
 }
 
 class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _chatsSub;
+  bool _live = false;
+  List<ChatSession> _remote = [];
+
   @override
   void initState() {
     super.initState();
-    ChatHistoryStore.instance.ensureSampleData();
+    final fb = FirebaseService.instance;
+    if (fb.isInitialized && fb.currentUid != null) {
+      _live = true;
+      _chatsSub = fb.watchChats()?.listen(
+        _onChats,
+        onError: (Object e) {
+          debugPrint('[KuyGo Passenger Chat] Listener gagal: $e');
+          if (!mounted) return;
+          setState(() {
+            _live = false;
+            ChatHistoryStore.instance.ensureSampleData();
+          });
+        },
+      );
+    } else {
+      ChatHistoryStore.instance.ensureSampleData();
+    }
+  }
+
+  @override
+  void dispose() {
+    _chatsSub?.cancel();
+    super.dispose();
+  }
+
+  int _docMillis(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data();
+    for (final key in ['updatedAt', 'createdAt']) {
+      final v = data?[key];
+      if (v is Timestamp) return v.millisecondsSinceEpoch;
+      if (v is DateTime) return v.millisecondsSinceEpoch;
+    }
+    return 0;
+  }
+
+  void _onChats(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    final docs = snapshot.docs.toList()
+      ..sort((a, b) => _docMillis(b).compareTo(_docMillis(a)));
+    final list = <ChatSession>[];
+    for (final doc in docs) {
+      final d = doc.data();
+      final lastMsg = (d['lastMessage'] ?? '').toString();
+      final lastRole = (d['lastSenderRole'] ?? 'passenger').toString();
+      final lastTime = (d['lastMessageTime'] ?? '').toString();
+      final updated = d['updatedAt'];
+      final createdAt = updated is Timestamp
+          ? updated.toDate()
+          : (updated is DateTime ? updated : DateTime.now());
+      list.add(ChatSession(
+        id: doc.id,
+        driverName: (d['driverName'] ?? 'Driver KuyGo').toString(),
+        passengerName: (d['passengerName'] ?? 'Penumpang').toString(),
+        vehicleInfo: (d['vehicleInfo'] ?? 'Honda Vario 150').toString(),
+        plateNumber: (d['plateNumber'] ?? 'BL 4567 KY').toString(),
+        route: (d['route'] ?? 'Rute KuyGo').toString(),
+        createdAt: createdAt,
+        messages: lastMsg.isEmpty
+            ? []
+            : [
+                ChatMessage(
+                  text: lastMsg,
+                  isMe: lastRole == 'passenger',
+                  time: lastTime,
+                ),
+              ],
+      ));
+    }
+    if (!mounted) return;
+    setState(() => _remote = list);
   }
 
   @override
   Widget build(BuildContext context) {
-    final sessions = ChatHistoryStore.instance.sessions;
+    final sessions = _live ? _remote : ChatHistoryStore.instance.sessions;
 
     return Scaffold(
       backgroundColor: AppColors.background,

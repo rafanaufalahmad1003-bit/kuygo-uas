@@ -1,0 +1,48 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "kuygo_driver_app",
+            "cwd": "kuygo_driver_app",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "kuygo_driver_app (profile mode)",
+            "cwd": "kuygo_driver_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "kuygo_driver_app (release mode)",
+            "cwd": "kuygo_driver_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        },
+        {
+            "name": "kuygo_passenger_app",
+            "cwd": "kuygo_passenger_app",
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "kuygo_passenger_app (profile mode)",
+            "cwd": "kuygo_passenger_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "profile"
+        },
+        {
+            "name": "kuygo_passenger_app (release mode)",
+            "cwd": "kuygo_passenger_app",
+            "request": "launch",
+            "type": "dart",
+            "flutterMode": "release"
+        }
+    ]
+}

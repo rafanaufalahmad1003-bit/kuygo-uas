@@ -7,6 +7,7 @@ import '../../core/services/ride_booking_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/curved_navy_header.dart';
 import '../../core/widgets/custom_button.dart';
+import '../../select_destination_screen.dart';
 
 class ShippingScreen extends StatefulWidget {
   const ShippingScreen({super.key});
@@ -157,6 +158,41 @@ class _ShippingScreenState extends State<ShippingScreen> {
     }
   }
 
+  Future<void> _pickLocation({
+    required TextEditingController target,
+    required String title,
+    required String searchHint,
+  }) async {
+    final result = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SelectDestinationScreen(
+          title: title,
+          searchHint: searchHint,
+          confirmLabel: 'Gunakan lokasi ini',
+          confirmOnSelect: false,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    final name = (result['title'] ?? '').toString().trim();
+    final address = (result['address'] ?? '').toString().trim();
+    final display = address.isNotEmpty && address != name
+        ? '$name, $address'
+        : name;
+    if (display.isNotEmpty) {
+      setState(() => target.text = display);
+    }
+  }
+
+  Future<void> _pickCourierDropOff(String courierName) async {
+    await _pickLocation(
+      target: _destController,
+      title: 'Lokasi $courierName Terdekat',
+      searchHint: 'Cari $courierName Lhokseumawe',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final courierName = _couriers.firstWhere(
@@ -206,16 +242,55 @@ class _ShippingScreenState extends State<ShippingScreen> {
                     const SizedBox(height: 14),
                     _buildField(
                       controller: _originController,
-                      label: 'Alamat asal',
+                      label: 'Lokasi jemput barang',
                       icon: Icons.my_location_rounded,
                       iconColor: AppColors.success,
                     ),
-                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => _pickLocation(
+                          target: _originController,
+                          title: 'Pilih Lokasi Jemput Barang',
+                          searchHint: 'Cari lokasi jemput...',
+                        ),
+                        icon: const Icon(Icons.map_outlined, size: 16),
+                        label: const Text('Pilih dari Peta', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
                     _buildField(
                       controller: _destController,
-                      label: 'Alamat tujuan',
+                      label: 'Lokasi antar / Drop-off kurir',
                       icon: Icons.location_on_rounded,
                       iconColor: AppColors.error,
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _pickCourierDropOff(
+                            _couriers.firstWhere(
+                              (c) => c['id'] == _courier,
+                              orElse: () => _couriers.first,
+                            )['name']!,
+                          ),
+                          icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                          label: Text(
+                            'Cari Gerai ${_couriers.firstWhere((c) => c['id'] == _courier, orElse: () => _couriers.first)['name']}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => _pickLocation(
+                            target: _destController,
+                            title: 'Pilih Lokasi Antar Barang',
+                            searchHint: 'Cari tujuan pengiriman...',
+                          ),
+                          icon: const Icon(Icons.map_outlined, size: 16),
+                          label: const Text('Pilih dari Peta', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     TextField(

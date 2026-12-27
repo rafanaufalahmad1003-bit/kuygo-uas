@@ -209,7 +209,7 @@ class FirebaseService {
   }
 
   /// Login/registrasi dengan akun Google (email & profil dari Google).
-  Future<AuthActionResult> signInWithGoogle() async {
+  Future<AuthActionResult> signInWithGoogle({String role = 'driver'}) async {
     if (!_isInitialized) {
       return const AuthActionResult(success: true);
     }
@@ -229,20 +229,45 @@ class FirebaseService {
           await FirebaseAuth.instance.signInWithCredential(credential);
       final user = userCred.user;
       if (user != null) {
-        final userRef =
-            FirebaseFirestore.instance.collection('users').doc(user.uid);
-        final existing = await userRef.get();
-        await userRef.set({
-          'uid': user.uid,
-          if (!existing.exists) 'role': 'passenger',
-          'name': (user.displayName ?? googleUser.displayName ?? '').trim(),
-          'email': user.email ?? googleUser.email,
-          'phone': user.phoneNumber ?? '',
-          'photoUrl': user.photoURL ?? googleUser.photoUrl,
-          'authProvider': 'google',
-          'lastLoginAt': FieldValue.serverTimestamp(),
-          if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        final db = FirebaseFirestore.instance;
+        if (role == 'driver') {
+          final existingPassenger =
+              await db.collection('users').doc(user.uid).get();
+          if (existingPassenger.exists &&
+              (existingPassenger.data()?['role']?.toString() ?? 'passenger') ==
+                  'passenger') {
+            return AuthActionResult(success: true, uid: user.uid);
+          }
+          final driverRef = db.collection('drivers').doc(user.uid);
+          final existingDriver = await driverRef.get();
+          await driverRef.set({
+            'uid': user.uid,
+            'role': 'driver',
+            'name': (user.displayName ?? googleUser.displayName ?? '').trim(),
+            'email': user.email ?? googleUser.email,
+            'phone': user.phoneNumber ?? '',
+            'photoUrl': user.photoURL ?? googleUser.photoUrl,
+            'authProvider': 'google',
+            if (!existingDriver.exists) 'isOnline': false,
+            if (!existingDriver.exists) 'rating': 5.0,
+            'lastLoginAt': FieldValue.serverTimestamp(),
+            if (!existingDriver.exists) 'createdAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } else {
+          final userRef = db.collection('users').doc(user.uid);
+          final existing = await userRef.get();
+          await userRef.set({
+            'uid': user.uid,
+            if (!existing.exists) 'role': 'passenger',
+            'name': (user.displayName ?? googleUser.displayName ?? '').trim(),
+            'email': user.email ?? googleUser.email,
+            'phone': user.phoneNumber ?? '',
+            'photoUrl': user.photoURL ?? googleUser.photoUrl,
+            'authProvider': 'google',
+            'lastLoginAt': FieldValue.serverTimestamp(),
+            if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        }
       }
       return AuthActionResult(success: true, uid: user?.uid);
     } on GoogleSignInException catch (e) {
