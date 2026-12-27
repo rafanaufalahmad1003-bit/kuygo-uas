@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/firebase_service.dart';
+import '../../core/services/osrm_route_service.dart';
 import '../../core/services/ride_booking_store.dart';
 import '../../core/widgets/custom_button.dart';
 
@@ -16,15 +19,68 @@ class RideTrackingScreen extends StatefulWidget {
 }
 
 class _RideTrackingScreenState extends State<RideTrackingScreen> {
-  final int _currentStep = 1; // 0: Menjemput, 1: Dalam Perjalanan, 2: Tiba
+  int _currentStep = 1; // 0: Menjemput, 1: Dalam Perjalanan, 2: Tiba
+  List<LatLng> _routePoints = const [];
+  LatLng? _liveDriverPoint;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _orderSub;
+  bool _completedNavigated = false;
 
   @override
   void initState() {
     super.initState();
-    final orderId = RideBookingStore.instance.orderId;
+    final booking = RideBookingStore.instance;
+    final orderId = booking.orderId;
     if (orderId != null) {
       unawaited(ApiService.instance.updateOrderStatus(orderId, 'on_trip'));
     }
+    _routePoints = [booking.pickupCoords, booking.destinationCoords];
+    unawaited(_loadOsrmRoute(booking.pickupCoords, booking.destinationCoords));
+
+    final docId = booking.firestoreOrderId;
+    final stream = docId != null
+        ? FirebaseService.instance.watchOrder(docId)
+        : null;
+    if (stream != null) {
+      _orderSub = stream.listen((snap) {
+        final data = snap.data();
+        if (data == null || !mounted) return;
+        final lat = data['driverLat'];
+        final lng = data['driverLng'];
+        if (lat is num && lng is num) {
+          setState(() {
+            _liveDriverPoint = LatLng(lat.toDouble(), lng.toDouble());
+          });
+        }
+        final status = (data['status'] ?? '').toString();
+        if (status == 'accepted' && _currentStep != 0) {
+          setState(() => _currentStep = 0);
+        } else if (status == 'on_trip' && _currentStep != 1) {
+          setState(() => _currentStep = 1);
+        } else if (status == 'completed' && !_completedNavigated) {
+          _completedNavigated = true;
+          setState(() => _currentStep = 2);
+          Navigator.pushReplacementNamed(
+            context,
+            AppConstants.rideCompleteRoute,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _orderSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadOsrmRoute(LatLng pickup, LatLng dest) async {
+    final route = await OsrmRouteService.fetchRoute(
+      origin: pickup,
+      destination: dest,
+    );
+    if (!mounted || route == null) return;
+    setState(() => _routePoints = route.points);
   }
 
   @override
@@ -297,10 +353,15 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
     final booking = RideBookingStore.instance;
     final pickup = booking.pickupCoords;
     final dest = booking.destinationCoords;
-    final driverPoint = LatLng(
-      (pickup.latitude + dest.latitude) / 2,
-      (pickup.longitude + dest.longitude) / 2,
-    );
+    final activePoints =
+        _routePoints.length >= 2 ? _routePoints : [pickup, dest];
+    final driverPoint = _liveDriverPoint ??
+        (activePoints.length > 2
+            ? activePoints[activePoints.length ~/ 2]
+            : LatLng(
+                (pickup.latitude + dest.latitude) / 2,
+                (pickup.longitude + dest.longitude) / 2,
+              ));
 
     return Stack(
       children: [
@@ -318,7 +379,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
             PolylineLayer(
               polylines: [
                 Polyline(
-                  points: [pickup, dest],
+                  points: activePoints,
                   strokeWidth: 5.0,
                   color: AppColors.accentBlue,
                 ),

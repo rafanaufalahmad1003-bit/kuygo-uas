@@ -7,17 +7,17 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:965820233266:android:4028ab8e94e3ab1400ae2b",
+        "mobilesdk_app_id": "1:965820233266:android:e4ad1bcc0d53aead00ae2b",
         "android_client_info": {
-          "package_name": "com.kuygo.kuygo_passenger"
+          "package_name": "com.kuygo.kuygo_driver"
         }
       },
       "oauth_client": [
         {
-          "client_id": "965820233266-ag7vinfdoc3l0djh59kpii16750e6m1q.apps.googleusercontent.com",
+          "client_id": "965820233266-ul6002k5d97roqpr4p26a3opsb0l8eha.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.kuygo.kuygo_passenger",
+            "package_name": "com.kuygo.kuygo_driver",
             "certificate_hash": "38e79e63df0109d84e0fd33afb9b998cfc6fc637"
           }
         },

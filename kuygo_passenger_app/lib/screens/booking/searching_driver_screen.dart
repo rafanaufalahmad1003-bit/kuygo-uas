@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/firebase_service.dart';
 import '../../core/services/ride_booking_store.dart';
 
 class SearchingDriverScreen extends StatefulWidget {
@@ -18,6 +20,9 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen> with Tick
   late Animation<double> _pulse2;
   late Animation<double> _pulse3;
   Timer? _timer;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _orderSub;
+  bool _navigated = false;
+  bool _showDemoFallback = false;
 
   @override
   void initState() {
@@ -37,16 +42,50 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen> with Tick
       CurvedAnimation(parent: _pulseController, curve: const Interval(0.4, 1.0, curve: Curves.easeOut)),
     );
 
-    // Auto navigate to DriverFoundScreen after 4 seconds
-    _timer = Timer(const Duration(seconds: 4), _onDriverFound);
+    final docId = RideBookingStore.instance.firestoreOrderId;
+    final stream = docId != null
+        ? FirebaseService.instance.watchOrder(docId)
+        : null;
+
+    if (stream != null) {
+      // Dengarkan konfirmasi Driver secara real-time dari Firestore.
+      _orderSub = stream.listen((snap) {
+        final data = snap.data();
+        if (data == null || _navigated) return;
+        final status = (data['status'] ?? '').toString();
+        if (status == 'accepted' || status == 'on_trip') {
+          RideBookingStore.instance.setAssignedDriver(
+            uid: data['driverUid']?.toString(),
+            name: data['driverName']?.toString(),
+            vehicle: data['vehicleInfo']?.toString(),
+            plate: data['plateNumber']?.toString(),
+          );
+          _onDriverFound();
+        }
+      });
+      // Tampilkan tombol simulasi cepat setelah 6 detik jika demo memakai 1 HP.
+      _timer = Timer(const Duration(seconds: 6), () {
+        if (mounted && !_navigated) {
+          setState(() => _showDemoFallback = true);
+        }
+      });
+    } else {
+      // Fallback offline: otomatis lanjut setelah 4 detik.
+      _timer = Timer(const Duration(seconds: 4), _onDriverFound);
+    }
   }
 
   void _onDriverFound() {
-    final orderId = RideBookingStore.instance.orderId;
+    if (_navigated) return;
+    _navigated = true;
+    _orderSub?.cancel();
+    _timer?.cancel();
+    final booking = RideBookingStore.instance;
+    final orderId = booking.orderId;
     if (orderId != null) {
       unawaited(ApiService.instance.acceptOrderWithDriver(
         orderId: orderId,
-        plateNumber: 'BL 4567 KY',
+        plateNumber: booking.plateNumber,
       ));
     }
     if (mounted) {
@@ -55,17 +94,23 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen> with Tick
   }
 
   void _cancelOrder() {
-    final orderId = RideBookingStore.instance.orderId;
+    final booking = RideBookingStore.instance;
+    final orderId = booking.orderId;
     if (orderId != null) {
       unawaited(ApiService.instance.updateOrderStatus(orderId, 'cancelled'));
     }
-    RideBookingStore.instance.clearOrder();
+    final docId = booking.firestoreOrderId;
+    if (docId != null) {
+      unawaited(FirebaseService.instance.updateOrderStatus(docId, 'cancelled'));
+    }
+    booking.clearOrder();
   }
 
   @override
   void dispose() {
     _pulseController.dispose();
     _timer?.cancel();
+    _orderSub?.cancel();
     super.dispose();
   }
 
@@ -276,6 +321,16 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen> with Tick
                       ),
                     ],
                   ),
+                  if (_showDemoFallback) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: _onDriverFound,
+                        child: const Text('Lanjutkan Simulasi (1 HP)'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   // Batalkan Pesanan Red Text
                   GestureDetector(

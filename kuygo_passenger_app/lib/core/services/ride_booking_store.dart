@@ -21,11 +21,39 @@ class RideBookingStore {
   int? orderId;
   String? orderCode;
 
+  /// ID dokumen order real-time di Firestore (`orders/{firestoreOrderId}`).
+  String? firestoreOrderId;
+
+  /// Data driver yang menerima order (diperbarui real-time dari Firestore).
+  String? driverUid;
+  String driverName = 'Ahmad Rizky';
+  String vehicleInfo = 'Honda Vario 150';
+  String plateNumber = 'BL 4567 KY';
+
   String get routeLabel => '$pickupTitle ➔ $destinationTitle';
 
   void clearOrder() {
     orderId = null;
     orderCode = null;
+    firestoreOrderId = null;
+    driverUid = null;
+    driverName = 'Ahmad Rizky';
+    vehicleInfo = 'Honda Vario 150';
+    plateNumber = 'BL 4567 KY';
+  }
+
+  void setAssignedDriver({
+    String? uid,
+    String? name,
+    String? vehicle,
+    String? plate,
+  }) {
+    if (uid != null && uid.trim().isNotEmpty) driverUid = uid.trim();
+    if (name != null && name.trim().isNotEmpty) driverName = name.trim();
+    if (vehicle != null && vehicle.trim().isNotEmpty) {
+      vehicleInfo = vehicle.trim();
+    }
+    if (plate != null && plate.trim().isNotEmpty) plateNumber = plate.trim();
   }
 
   void setPickup({

@@ -12,6 +12,7 @@ class DriverFoundScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final booking = RideBookingStore.instance;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SingleChildScrollView(
@@ -65,18 +66,18 @@ class DriverFoundScreen extends StatelessWidget {
 
                       Transform.translate(
                         offset: const Offset(0, -16),
-                        child: const Column(
+                        child: Column(
                           children: [
                             Text(
-                              'Ahmad Rizky',
-                              style: TextStyle(
+                              booking.driverName,
+                              style: const TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
                                 color: AppColors.textPrimary,
                               ),
                             ),
-                            SizedBox(height: 4),
-                            Row(
+                            const SizedBox(height: 4),
+                            const Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 Icon(Icons.star_rounded, color: Colors.amber, size: 18),
@@ -92,10 +93,10 @@ class DriverFoundScreen extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            SizedBox(height: 4),
+                            const SizedBox(height: 4),
                             Text(
-                              'Honda Vario 150 • BL 4567 KY',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.accentBlue),
+                              '${booking.vehicleInfo} • ${booking.plateNumber}',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.accentBlue),
                             ),
                           ],
                         ),

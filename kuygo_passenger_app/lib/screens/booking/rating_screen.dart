@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/firebase_service.dart';
+import '../../core/services/ride_booking_store.dart';
 import '../../core/widgets/curved_navy_header.dart';
 import '../../core/widgets/custom_button.dart';
 
@@ -23,9 +24,12 @@ class _RatingScreenState extends State<RatingScreen> {
   }
 
   void _submit() {
+    final booking = RideBookingStore.instance;
     FirebaseService.instance.submitRating(
       rating: _rating,
       comment: _commentController.text,
+      driverName: booking.driverName,
+      orderId: booking.orderCode,
     );
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -95,9 +99,9 @@ class _RatingScreenState extends State<RatingScreen> {
               offset: const Offset(0, -16),
               child: Column(
                 children: [
-                  const Text(
-                    'Ahmad Rizky',
-                    style: TextStyle(
+                  Text(
+                    RideBookingStore.instance.driverName,
+                    style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
                       color: AppColors.textPrimary,
@@ -105,7 +109,7 @@ class _RatingScreenState extends State<RatingScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Honda Vario 150 • BL 4567 KY',
+                    '${RideBookingStore.instance.vehicleInfo} • ${RideBookingStore.instance.plateNumber}',
                     style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                   ),
                 ],

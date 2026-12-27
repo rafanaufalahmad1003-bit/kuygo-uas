@@ -1,5 +1,4 @@
-// ── Entry point khusus DRIVER saja ──
-// Jalankan file ini untuk buka app Driver (flavor/package id driver)
+// Entry point khusus aplikasi KuyGo Driver (com.kuygo.kuygo_driver)
 import 'dart:async';
 
 import 'package:flutter/material.dart';

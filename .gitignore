@@ -1,8 +1,9 @@
 # Scaffold lama yang tidak dipakai (hasil flutter create di subfolder)
 kuygo_passenger_app/flutter_application_1/
 
-# Salinan mentah konfigurasi (yang dipakai ada di android/app/src/<flavor>/)
+# Salinan mentah konfigurasi (yang dipakai ada di android/app/google-services.json)
 kuygo_passenger_app/google-services Json.json
 
 # Log Firebase CLI
 kuygo_passenger_app/.firebase/
+kuygo_driver_app/.firebase/

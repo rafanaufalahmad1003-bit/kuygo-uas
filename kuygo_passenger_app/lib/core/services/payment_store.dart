@@ -19,6 +19,11 @@ class PaymentStore {
 
   static const List<PaymentMethodOption> methods = [
     PaymentMethodOption(
+      id: 'qris',
+      name: 'QRIS',
+      subtitle: 'Scan QR via Midtrans (GoPay, OVO, DANA, M-Banking)',
+    ),
+    PaymentMethodOption(
       id: 'gopay',
       name: 'GoPay',
       subtitle: 'Bayar instan lewat saldo GoPay',

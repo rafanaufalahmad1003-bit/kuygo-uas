@@ -66,10 +66,66 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  // ── Navigation helpers ──
+  // ── Navigation & validation helpers ──
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _validateAndNextFromStep1() {
+    final name = _nameController.text.trim();
+    final email = _emailController.text.trim();
+    final phoneDigits = _phoneController.text.replaceAll(RegExp(r'\D'), '');
+
+    if (name.isEmpty) {
+      _showError('Nama lengkap wajib diisi.');
+      return;
+    }
+    final emailRegex = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    if (!emailRegex.hasMatch(email)) {
+      _showError('Masukkan format email yang valid.');
+      return;
+    }
+    if (phoneDigits.length < 10) {
+      _showError('Nomor telepon minimal 10 digit.');
+      return;
+    }
+    _goToNextStep();
+  }
+
+  void _validateAndNextFromStep2() {
+    final password = _passwordController.text;
+    final confirm = _confirmPasswordController.text;
+
+    if (password.length < 8) {
+      _showError('Password minimal 8 karakter.');
+      return;
+    }
+    if (!RegExp(r'[A-Z]').hasMatch(password) ||
+        !RegExp(r'[a-z]').hasMatch(password)) {
+      _showError('Password harus mengandung huruf besar dan huruf kecil.');
+      return;
+    }
+    if (!RegExp(r'[0-9]').hasMatch(password)) {
+      _showError('Password harus mengandung minimal 1 angka.');
+      return;
+    }
+    if (password != confirm) {
+      _showError('Konfirmasi password tidak cocok.');
+      return;
+    }
+    _goToNextStep();
+  }
 
   Future<void> _completeRegistration() async {
     if (_isSubmitting) return;
+    final otpCode = _otpControllers.map((c) => c.text.trim()).join();
+    if (otpCode.length < 6) {
+      _showError('Masukkan 6 digit kode verifikasi.');
+      return;
+    }
     setState(() => _isSubmitting = true);
 
     final res = await FirebaseService.instance.registerPassenger(
@@ -90,9 +146,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ));
       _goToNextStep();
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.errorMessage ?? 'Pendaftaran gagal')),
-      );
+      _showError(res.errorMessage ?? 'Pendaftaran gagal');
     }
   }
 
@@ -322,7 +376,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           // Selanjutnya button
           _buildPrimaryButton(
             label: 'Selanjutnya',
-            onPressed: _goToNextStep,
+            onPressed: _validateAndNextFromStep1,
           ),
 
           const SizedBox(height: 16),
@@ -409,6 +463,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           TextField(
             controller: _passwordController,
             obscureText: _obscurePassword,
+            onChanged: (_) => setState(() {}),
             decoration: _buildInputDecoration(
               hint: 'Minimal 8 karakter',
               prefixIcon: Icons.lock_outline,
@@ -474,9 +529,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                _buildPasswordRequirement('Minimal 8 karakter'),
-                _buildPasswordRequirement('Mengandung huruf besar & kecil'),
-                _buildPasswordRequirement('Mengandung angka'),
+                _buildPasswordRequirement(
+                  'Minimal 8 karakter',
+                  met: _passwordController.text.length >= 8,
+                ),
+                _buildPasswordRequirement(
+                  'Mengandung huruf besar & kecil',
+                  met: RegExp(r'[A-Z]').hasMatch(_passwordController.text) &&
+                      RegExp(r'[a-z]').hasMatch(_passwordController.text),
+                ),
+                _buildPasswordRequirement(
+                  'Mengandung angka',
+                  met: RegExp(r'[0-9]').hasMatch(_passwordController.text),
+                ),
               ],
             ),
           ),
@@ -485,7 +550,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
           _buildPrimaryButton(
             label: 'Selanjutnya',
-            onPressed: _goToNextStep,
+            onPressed: _validateAndNextFromStep2,
           ),
 
           const SizedBox(height: 20),
@@ -609,7 +674,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               GestureDetector(
                 onTap: () {
-                  // TODO: Resend OTP logic
+                  _showError(
+                    'Mode demo UAS: masukkan 6 digit angka apa saja untuk menyelesaikan verifikasi.',
+                  );
                 },
                 child: const Text(
                   'Kirim Ulang',
@@ -737,16 +804,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _buildPasswordRequirement(String text) {
+  Widget _buildPasswordRequirement(String text, {bool met = false}) {
+    final color = met ? _successGreen : _greyText;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
         children: [
-          const Icon(Icons.check_circle_outline, size: 14, color: _greyText),
+          Icon(
+            met ? Icons.check_circle : Icons.check_circle_outline,
+            size: 14,
+            color: color,
+          ),
           const SizedBox(width: 6),
           Text(
             text,
-            style: const TextStyle(color: _greyText, fontSize: 12),
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: met ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ],
       ),

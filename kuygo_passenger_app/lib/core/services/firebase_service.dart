@@ -96,6 +96,110 @@ class FirebaseService {
     }
   }
 
+  // ── Cek Role & Profil ──
+
+  /// Mengembalikan `'driver'`, `'passenger'`, atau `null` jika belum terdaftar
+  /// di Firestore (atau Firebase belum diinisialisasi).
+  Future<String?> getAccountRole([String? uid]) async {
+    final targetUid = uid ?? currentUid;
+    if (!_isInitialized || targetUid == null) return null;
+    try {
+      final db = FirebaseFirestore.instance;
+      final driverDoc = await db.collection('drivers').doc(targetUid).get();
+      if (driverDoc.exists) {
+        return driverDoc.data()?['role']?.toString() ?? 'driver';
+      }
+      final userDoc = await db.collection('users').doc(targetUid).get();
+      if (userDoc.exists) {
+        return userDoc.data()?['role']?.toString() ?? 'passenger';
+      }
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal cek role akun: $e');
+    }
+    return null;
+  }
+
+  /// Mengambil data profil penumpang yang sedang login dari Firestore.
+  Future<Map<String, dynamic>?> getPassengerProfile([String? uid]) async {
+    final targetUid = uid ?? currentUid;
+    if (!_isInitialized || targetUid == null) return null;
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(targetUid)
+          .get();
+      if (doc.exists) return doc.data();
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal ambil profil passenger: $e');
+    }
+    return null;
+  }
+
+  /// Memperbarui profil penumpang (termasuk foto profil Base64 terkompresi) di Firestore.
+  Future<AuthActionResult> updatePassengerProfile({
+    required String name,
+    required String email,
+    required String phone,
+    String? dob,
+    String? gender,
+    String? photoBase64,
+    bool removePhoto = false,
+  }) async {
+    final user = currentUser;
+    final uid = user?.uid;
+    if (!_isInitialized || uid == null) {
+      return const AuthActionResult(
+        success: false,
+        errorMessage: 'Silakan login terlebih dahulu untuk menyimpan profil.',
+      );
+    }
+    try {
+      if (name.trim().isNotEmpty && name.trim() != user?.displayName) {
+        await user?.updateDisplayName(name.trim());
+      }
+      final payload = <String, dynamic>{
+        'uid': uid,
+        'role': 'passenger',
+        'name': name.trim(),
+        'email': email.trim(),
+        'phone': phone.trim(),
+        if (dob != null) 'dob': dob.trim(),
+        if (gender != null) 'gender': gender,
+        if (removePhoto) 'photoBase64': FieldValue.delete(),
+        if (removePhoto) 'photoUrl': FieldValue.delete(),
+        if (!removePhoto && photoBase64 != null) 'photoBase64': photoBase64,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .set(payload, SetOptions(merge: true));
+      return AuthActionResult(success: true, uid: uid);
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal update profil passenger: $e');
+      return AuthActionResult(
+        success: false,
+        errorMessage: 'Gagal menyimpan profil: $e',
+      );
+    }
+  }
+
+  /// Mengambil data profil driver yang sedang login dari Firestore.
+  Future<Map<String, dynamic>?> getDriverProfile([String? uid]) async {
+    final targetUid = uid ?? currentUid;
+    if (!_isInitialized || targetUid == null) return null;
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('drivers')
+          .doc(targetUid)
+          .get();
+      if (doc.exists) return doc.data();
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal ambil profil driver: $e');
+    }
+    return null;
+  }
+
   // ── Autentikasi Passenger ──
 
   Future<AuthActionResult> signInWithEmail({
@@ -474,6 +578,104 @@ class FirebaseService {
         .snapshots();
   }
 
+  // ── Cloud Firestore: Orders Real-Time (Passenger ↔ Driver) ──
+
+  Future<String?> createOrder({
+    required String pickupTitle,
+    required String pickupAddress,
+    required double pickupLat,
+    required double pickupLng,
+    required String destinationTitle,
+    required String destinationAddress,
+    required double destLat,
+    required double destLng,
+    required String rideType,
+    required String fareText,
+    required double distanceKm,
+    required int durationMinutes,
+    String? orderCode,
+  }) async {
+    final uid = currentUid;
+    if (!_isInitialized || uid == null) return null;
+    try {
+      final ref = await FirebaseFirestore.instance.collection('orders').add({
+        'orderCode': orderCode ?? 'KYG-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
+        'passengerUid': uid,
+        'passengerName': (currentUser?.displayName ?? currentUser?.email ?? 'Penumpang').trim(),
+        'passengerPhone': currentUser?.phoneNumber ?? '',
+        'pickupTitle': pickupTitle,
+        'pickupAddress': pickupAddress,
+        'pickupLat': pickupLat,
+        'pickupLng': pickupLng,
+        'destinationTitle': destinationTitle,
+        'destinationAddress': destinationAddress,
+        'destLat': destLat,
+        'destLng': destLng,
+        'rideType': rideType,
+        'fareText': fareText,
+        'distanceKm': distanceKm,
+        'durationMinutes': durationMinutes,
+        'status': 'searching',
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return ref.id;
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal buat order Firestore: $e');
+      return null;
+    }
+  }
+
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? watchOrder(String docId) {
+    if (!_isInitialized || docId.isEmpty) return null;
+    return FirebaseFirestore.instance.collection('orders').doc(docId).snapshots();
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>>? watchSearchingOrders() {
+    if (!_isInitialized) return null;
+    return FirebaseFirestore.instance
+        .collection('orders')
+        .where('status', isEqualTo: 'searching')
+        .snapshots();
+  }
+
+  Future<bool> acceptOrder({
+    required String orderDocId,
+    required String driverName,
+    required String vehicleInfo,
+    required String plateNumber,
+  }) async {
+    final uid = currentUid;
+    if (!_isInitialized || uid == null || orderDocId.isEmpty) return false;
+    try {
+      await FirebaseFirestore.instance.collection('orders').doc(orderDocId).update({
+        'status': 'accepted',
+        'driverUid': uid,
+        'driverName': driverName,
+        'vehicleInfo': vehicleInfo,
+        'plateNumber': plateNumber,
+        'acceptedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal terima order: $e');
+      return false;
+    }
+  }
+
+  Future<void> updateOrderStatus(String orderDocId, String status) async {
+    if (!_isInitialized || orderDocId.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance.collection('orders').doc(orderDocId).update({
+        'status': status,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal update status order: $e');
+    }
+  }
+
   // ── Cloud Firestore: Pembayaran & Rating ──
 
   Future<void> recordPayment({
@@ -481,12 +683,14 @@ class FirebaseService {
     required String paymentMethodName,
     required String totalAmount,
     String? orderId,
+    String? driverUid,
   }) async {
     if (!_isInitialized) return;
     try {
       await FirebaseFirestore.instance.collection('payments').add({
         'orderId': orderId ?? 'KYG-${DateTime.now().millisecondsSinceEpoch}',
         'passengerUid': currentUid,
+        if (driverUid != null && driverUid.isNotEmpty) 'driverUid': driverUid,
         'methodId': paymentMethodId,
         'methodName': paymentMethodName,
         'totalAmount': totalAmount,

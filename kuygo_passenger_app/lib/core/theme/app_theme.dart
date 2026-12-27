@@ -356,4 +356,90 @@ class AppTheme {
       ),
     );
   }
+
+  /// Tema gelap premium KuyGo (slate navy elegan)
+  static ThemeData get darkTheme {
+    const darkBg = Color(0xFF0B1420);
+    const darkSurface = Color(0xFF132032);
+    const darkBorder = Color(0xFF23354D);
+    const darkText = Color(0xFFF1F5F9);
+    const darkMuted = Color(0xFF94A3B8);
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: darkBg,
+      primaryColor: AppColors.accentBlue,
+      colorScheme: const ColorScheme.dark(
+        primary: AppColors.accentBlue,
+        secondary: Color(0xFF38BDF8),
+        surface: darkSurface,
+        error: AppColors.error,
+        onPrimary: Colors.white,
+        onSecondary: Colors.white,
+        onSurface: darkText,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: darkSurface,
+        foregroundColor: darkText,
+        elevation: 0,
+        centerTitle: true,
+      ),
+      cardTheme: CardThemeData(
+        color: darkSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: darkBorder, width: 0.8),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: darkBorder,
+        thickness: 0.6,
+        space: 0,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: darkSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        showDragHandle: true,
+        dragHandleColor: darkBorder,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: darkSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        titleTextStyle: const TextStyle(
+          color: darkText,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+        ),
+        contentTextStyle: const TextStyle(
+          color: darkMuted,
+          fontSize: 14,
+        ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        textColor: darkText,
+        iconColor: Color(0xFF60A5FA),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF192A40),
+        hintStyle: const TextStyle(color: darkMuted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.accentBlue, width: 1.5),
+        ),
+      ),
+    );
+  }
 }

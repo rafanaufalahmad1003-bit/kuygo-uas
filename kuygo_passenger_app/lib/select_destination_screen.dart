@@ -68,14 +68,17 @@ class PlaceItem {
 }
 
 /// ============================================================================
-/// SERVICE PENCARIAN - Backend /maps/places (Google Maps) lalu fallback
-/// OpenStreetMap Nominatim (GRATIS, tanpa API Key)
+/// SERVICE PENCARIAN - Backend /maps/places (Google Maps), lalu fallback
+/// Photon API (autocomplete POI/kampus/cafe lebih lengkap, gratis tanpa API Key)
+/// dan OpenStreetMap Nominatim.
 /// ============================================================================
 class DestinationSearchService {
   static Future<List<PlaceItem>> searchPlaces(String query) async {
-    if (query.trim().isEmpty) return [];
+    final clean = query.trim();
+    if (clean.isEmpty) return [];
 
-    final backend = await ApiService.instance.searchPlaces(query);
+    // 1. Backend /maps/places (pakai Google Maps jika API key diisi di server)
+    final backend = await ApiService.instance.searchPlaces(clean);
     if (backend.success && backend.data != null) {
       final places = backend.data!
           .map(PlaceItem.fromBackend)
@@ -84,7 +87,66 @@ class DestinationSearchService {
       if (places.isNotEmpty) return places;
     }
 
-    return _searchNominatim(query);
+    // 2. Photon API (GRATIS, lebih pintar untuk autocomplete POI & typo)
+    //    diprioritaskan di sekitar Lhokseumawe / Aceh.
+    final photon = await _searchPhoton(clean);
+    if (photon.isNotEmpty) return photon;
+
+    // 3. Fallback OpenStreetMap Nominatim
+    return _searchNominatim(clean);
+  }
+
+  static Future<List<PlaceItem>> _searchPhoton(String query) async {
+    final url = Uri.parse(
+      'https://photon.komoot.io/api/'
+      '?q=${Uri.encodeComponent(query)}'
+      '&limit=12'
+      '&lat=5.1801&lon=97.1424'
+      '&lang=en',
+    );
+    try {
+      final response = await http
+          .get(url, headers: {'User-Agent': 'KuyGo_Passenger_App/1.0'})
+          .timeout(const Duration(seconds: 7));
+      if (response.statusCode != 200) return [];
+      final decoded = json.decode(response.body) as Map<String, dynamic>;
+      final features = decoded['features'] as List<dynamic>? ?? const [];
+      final results = <PlaceItem>[];
+      for (final f in features) {
+        if (f is! Map<String, dynamic>) continue;
+        final props = f['properties'] as Map<String, dynamic>? ?? const {};
+        final geom = f['geometry'] as Map<String, dynamic>? ?? const {};
+        final coords = geom['coordinates'] as List<dynamic>? ?? const [];
+        if (coords.length < 2) continue;
+
+        final country = (props['country'] ?? '').toString().toLowerCase();
+        if (country.isNotEmpty && !country.contains('indonesia')) continue;
+
+        final name = (props['name'] ?? props['street'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final subParts = [
+          props['street'],
+          props['district'] ?? props['suburb'],
+          props['city'] ?? props['county'],
+          props['state'],
+        ]
+            .map((e) => (e ?? '').toString().trim())
+            .where((e) => e.isNotEmpty && e != name)
+            .toList();
+
+        results.add(PlaceItem(
+          id: '${props['osm_id'] ?? name}',
+          title: name,
+          subtitle: subParts.join(', '),
+          longitude: (coords[0] as num).toDouble(),
+          latitude: (coords[1] as num).toDouble(),
+        ));
+      }
+      return results;
+    } catch (e) {
+      debugPrint('Photon search error: $e');
+      return [];
+    }
   }
 
   static Future<List<PlaceItem>> _searchNominatim(String query) async {
@@ -94,13 +156,12 @@ class DestinationSearchService {
       '&format=json'
       '&addressdetails=1'
       '&countrycodes=id'
-      '&limit=8',
+      '&limit=10',
     );
     try {
-      final response = await http.get(
-        url,
-        headers: {'User-Agent': 'KuyGo_Passenger_App/1.0'},
-      );
+      final response = await http
+          .get(url, headers: {'User-Agent': 'KuyGo_Passenger_App/1.0'})
+          .timeout(const Duration(seconds: 7));
       if (response.statusCode == 200) {
         final List data = json.decode(response.body);
         return data.map((item) => PlaceItem.fromNominatim(item)).toList();

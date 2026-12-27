@@ -29,7 +29,7 @@ class ApiService {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000/api',
+    defaultValue: 'https://kuygo-backend-production.up.railway.app/api',
   );
   static const String apiKey = String.fromEnvironment(
     'API_KEY',

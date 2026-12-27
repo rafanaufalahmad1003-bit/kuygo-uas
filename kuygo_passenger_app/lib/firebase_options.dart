@@ -2,9 +2,8 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseOptions;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
-/// Konfigurasi default Firebase untuk aplikasi KuyGo.
-/// Ganti nilai placeholder di bawah dengan konfigurasi dari Firebase Console,
-/// atau jalankan `flutterfire configure` untuk menimpa file ini secara otomatis.
+/// Konfigurasi Firebase untuk aplikasi KuyGo Passenger (`com.kuygo.kuygo_passenger`).
+/// Terhubung ke project Firebase `kuy-go-project`.
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
@@ -39,13 +38,9 @@ class DefaultFirebaseOptions {
     storageBucket: 'your-kuygo-project-id.firebasestorage.app',
   );
 
-  static const String _flavor = String.fromEnvironment('FLUTTER_APP_FLAVOR');
-
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyB8rsSGHKIToUHNq6gwiyv0-8nHAL07ifs',
-    appId: _flavor == 'driver'
-        ? '1:965820233266:android:e4ad1bcc0d53aead00ae2b'
-        : '1:965820233266:android:4028ab8e94e3ab1400ae2b',
+    appId: '1:965820233266:android:4028ab8e94e3ab1400ae2b',
     messagingSenderId: '965820233266',
     projectId: 'kuy-go-project',
     storageBucket: 'kuy-go-project.firebasestorage.app',

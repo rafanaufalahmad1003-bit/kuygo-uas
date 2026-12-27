@@ -1,14 +1,80 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/firebase_service.dart';
 import '../../core/widgets/curved_navy_header.dart';
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
   @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  String _name = 'Pengguna KuyGo';
+  String _subtitle = '';
+  Uint8List? _photoBytes;
+  String? _photoUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final user = FirebaseService.instance.currentUser;
+    var name = (user?.displayName ?? '').trim();
+    var subtitle = (user?.phoneNumber ?? user?.email ?? '').trim();
+    Uint8List? photoBytes;
+    String? photoUrl = user?.photoURL;
+
+    final data = await FirebaseService.instance.getPassengerProfile();
+    if (data != null) {
+      if ((data['name'] ?? '').toString().trim().isNotEmpty) {
+        name = data['name'].toString().trim();
+      }
+      final phone = (data['phone'] ?? '').toString().trim();
+      final email = (data['email'] ?? '').toString().trim();
+      if (phone.isNotEmpty) {
+        subtitle = phone;
+      } else if (email.isNotEmpty) {
+        subtitle = email;
+      }
+      final b64 = data['photoBase64']?.toString();
+      if (b64 != null && b64.isNotEmpty) {
+        try {
+          photoBytes = base64Decode(b64);
+        } catch (_) {}
+      }
+      if ((data['photoUrl'] ?? '').toString().isNotEmpty) {
+        photoUrl = data['photoUrl'].toString();
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      if (name.isNotEmpty) _name = name;
+      _subtitle = subtitle.isNotEmpty ? subtitle : 'Belum ada nomor telepon';
+      _photoBytes = photoBytes;
+      _photoUrl = photoUrl;
+    });
+  }
+
+  ImageProvider? _avatarImage() {
+    if (_photoBytes != null) return MemoryImage(_photoBytes!);
+    if (_photoUrl != null && _photoUrl!.isNotEmpty) {
+      return NetworkImage(_photoUrl!);
+    }
+    return null;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final avatarImg = _avatarImage();
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SingleChildScrollView(
@@ -25,12 +91,15 @@ class ProfileScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                     // Large center avatar
                     Container(
-                      width: 80,
-                      height: 80,
+                      width: 84,
+                      height: 84,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: AppColors.primaryBlue,
                         border: Border.all(color: AppColors.white, width: 2.5),
+                        image: avatarImg != null
+                            ? DecorationImage(image: avatarImg, fit: BoxFit.cover)
+                            : null,
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.15),
@@ -39,14 +108,16 @@ class ProfileScreen extends StatelessWidget {
                           ),
                         ],
                       ),
-                      child: const Center(
-                        child: Icon(Icons.person, color: AppColors.white, size: 48),
-                      ),
+                      child: avatarImg == null
+                          ? const Center(
+                              child: Icon(Icons.person, color: AppColors.white, size: 48),
+                            )
+                          : null,
                     ),
                     const SizedBox(height: 12),
-                    const Text(
-                      'Nama Pengguna',
-                      style: TextStyle(
+                    Text(
+                      _name,
+                      style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
                         color: AppColors.white,
@@ -54,7 +125,7 @@ class ProfileScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '+62 812-3456-7890',
+                      _subtitle,
                       style: TextStyle(
                         fontSize: 13,
                         color: AppColors.white.withValues(alpha: 0.75),
@@ -88,8 +159,9 @@ class ProfileScreen extends StatelessWidget {
                     _buildFigmaMenuItem(
                       icon: Icons.edit_outlined,
                       title: 'Edit Profil',
-                      onTap: () {
-                        Navigator.pushNamed(context, AppConstants.editProfileRoute);
+                      onTap: () async {
+                        await Navigator.pushNamed(context, AppConstants.editProfileRoute);
+                        if (mounted) _loadProfile();
                       },
                     ),
                     const Divider(height: 1, indent: 56),

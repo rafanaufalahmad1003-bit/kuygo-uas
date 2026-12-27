@@ -48,6 +48,20 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = false);
 
     if (res.success) {
+      final role = await FirebaseService.instance.getAccountRole(res.uid);
+      if (role == 'driver') {
+        await FirebaseService.instance.signOut();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Akun ini terdaftar sebagai Driver. Silakan login di aplikasi KuyGo Driver.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
       unawaited(ApiService.instance.ensurePassenger(email: email));
       Navigator.pushReplacementNamed(context, '/home');
     } else {
@@ -65,6 +79,20 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = false);
 
     if (res.success) {
+      final role = await FirebaseService.instance.getAccountRole(res.uid);
+      if (role == 'driver') {
+        await FirebaseService.instance.signOut();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Akun ini terdaftar sebagai Driver. Silakan login di aplikasi KuyGo Driver.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
       unawaited(ApiService.instance.ensurePassenger());
       Navigator.pushReplacementNamed(context, '/home');
     } else {
@@ -199,9 +227,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
               const SizedBox(height: 32),
 
-              // Email / Phone field
+              // Email field
               Text(
-                'Email atau Nomor Telepon',
+                'Email',
                 style: TextStyle(
                   color: _navyBlue.withValues(alpha: 0.85),
                   fontSize: 13,

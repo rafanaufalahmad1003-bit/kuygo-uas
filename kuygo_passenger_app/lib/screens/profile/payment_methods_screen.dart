@@ -38,6 +38,8 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
   IconData _iconFor(String id) {
     switch (id) {
+      case 'qris':
+        return Icons.qr_code_2_rounded;
       case 'gopay':
         return Icons.account_balance_wallet_rounded;
       case 'dana':
@@ -52,6 +54,8 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
   Color _iconColorFor(String id) {
     switch (id) {
+      case 'qris':
+        return const Color(0xFF2962FF);
       case 'gopay':
         return const Color(0xFF00AED6);
       case 'dana':
@@ -198,6 +202,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       paymentMethodName: chosen.name,
       totalAmount: totalText,
       orderId: booking.orderCode,
+      driverUid: booking.driverUid,
     );
     Navigator.pushNamedAndRemoveUntil(
       context,

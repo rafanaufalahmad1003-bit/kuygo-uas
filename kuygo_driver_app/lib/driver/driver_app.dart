@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/services/api_service.dart';
@@ -85,6 +87,13 @@ class Order {
 
 const kOrder = Order('Universitas Malikussaleh', 'Lhokseumawe, Aceh', 'Ayam Celup',
     'Jl. Iskandar Muda, Lhokseumawe', 'Taki', '+62 813 5676 7890', 2.8, 12, 12000);
+
+// State order aktif saat driver menerima pesanan real-time dari Firestore.
+Order activeOrder = kOrder;
+String? activeOrderDocId;
+String? activeOrderCode;
+LatLng activePickupCoords = const LatLng(5.2260, 97.0440);
+LatLng activeDestCoords = const LatLng(5.2310, 97.0520);
 
 void runDriverApp() => runApp(const KuyGoDriverApp());
 
@@ -327,12 +336,12 @@ class PassengerRow extends StatelessWidget {
   const PassengerRow({super.key});
   @override
   Widget build(BuildContext c) => Row(children: [
-        Avatar(kOrder.passenger),
+        Avatar(activeOrder.passenger),
         const SizedBox(width: 12),
         Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(kOrder.passenger, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: deep)),
-          Text(kOrder.phone, style: const TextStyle(fontSize: 13, color: grey)),
+          Text(activeOrder.passenger, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: deep)),
+          Text(activeOrder.phone.isEmpty ? '-' : activeOrder.phone, style: const TextStyle(fontSize: 13, color: grey)),
           const Text('1 penumpang', style: TextStyle(fontSize: 12, color: grey)),
         ])),
       ]);
@@ -351,73 +360,622 @@ class Sheet extends StatelessWidget {
       );
 }
 
-// Peta asli (OpenStreetMap via flutter_map). Koordinat masih perkiraan, sesuaikan.
+// Peta asli OpenStreetMap + rute jalan asli via OSRM (gratis, tanpa API key)
+// + marker posisi GPS driver real-time.
 const _pickup = LatLng(5.2260, 97.0440);
 const _dest = LatLng(5.2310, 97.0520);
 
-class MapMock extends StatelessWidget {
-  const MapMock({super.key});
-  Marker _pin(LatLng p, Color col) => Marker(
-      point: p,
-      width: 44,
-      height: 44,
-      alignment: Alignment.topCenter,
-      child: Icon(Icons.location_on, color: col, size: 44));
+class MapMock extends StatefulWidget {
+  final LatLng pickup;
+  final LatLng dest;
+  const MapMock({
+    super.key,
+    this.pickup = _pickup,
+    this.dest = _dest,
+  });
+
   @override
-  Widget build(BuildContext c) => FlutterMap(
-        options: MapOptions(
-            initialCenter: LatLng((_pickup.latitude + _dest.latitude) / 2, (_pickup.longitude + _dest.longitude) / 2),
-            initialZoom: 15),
+  State<MapMock> createState() => _MapMockState();
+}
+
+class _MapMockState extends State<MapMock> {
+  List<LatLng> _routePoints = const [];
+  LatLng? _driverPos;
+  String? _routeSummary;
+
+  @override
+  void initState() {
+    super.initState();
+    _routePoints = [widget.pickup, widget.dest];
+    unawaited(_fetchOsrmRoute());
+    unawaited(_fetchDriverGps());
+  }
+
+  Future<void> _fetchOsrmRoute() async {
+    final p = widget.pickup;
+    final d = widget.dest;
+    final url = Uri.parse(
+      'https://router.project-osrm.org/route/v1/driving/'
+      '${p.longitude},${p.latitude};${d.longitude},${d.latitude}'
+      '?overview=full&geometries=geojson',
+    );
+    try {
+      final res = await http.get(url).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return;
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final routes = body['routes'] as List<dynamic>?;
+      if (routes == null || routes.isEmpty) return;
+
+      final first = routes.first as Map<String, dynamic>;
+      final geom = first['geometry'] as Map<String, dynamic>?;
+      final coords = geom?['coordinates'] as List<dynamic>?;
+      if (coords == null || coords.isEmpty) return;
+
+      final pts = coords
+          .whereType<List<dynamic>>()
+          .where((c) => c.length >= 2)
+          .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+          .toList();
+      if (pts.isEmpty || !mounted) return;
+
+      final distM = (first['distance'] as num?)?.toDouble() ?? 0;
+      final durS = (first['duration'] as num?)?.toDouble() ?? 0;
+      final km = (distM / 1000).toStringAsFixed(1);
+      final mins = (durS / 60).ceil().clamp(1, 999);
+
+      setState(() {
+        _routePoints = pts;
+        _routeSummary = '$km km • $mins mnt';
+      });
+    } catch (_) {
+      // Fallback ke garis lurus bila offline atau timeout.
+    }
+  }
+
+  Future<void> _fetchDriverGps() async {
+    try {
+      final res = await LocationService.requestCurrentLocation();
+      if (!mounted || !res.isSuccess || res.coords == null) return;
+      setState(() => _driverPos = res.coords);
+    } catch (_) {
+      // Abaikan jika GPS tidak aktif / izin ditolak.
+    }
+  }
+
+  Marker _pin(LatLng p, Color col) => Marker(
+        point: p,
+        width: 44,
+        height: 44,
+        alignment: Alignment.topCenter,
+        child: Icon(Icons.location_on, color: col, size: 44),
+      );
+
+  Marker _driverMarker(LatLng p) => Marker(
+        point: p,
+        width: 34,
+        height: 34,
+        child: Container(
+          decoration: BoxDecoration(
+            color: accent,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.45),
+                blurRadius: 8,
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.navigation_rounded,
+            color: Colors.white,
+            size: 16,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext c) => Stack(
         children: [
-          TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.example.kuygo_driver'),
-          PolylineLayer(polylines: [Polyline(points: [_pickup, _dest], strokeWidth: 5, color: accent)]),
-          MarkerLayer(markers: [_pin(_pickup, navy), _pin(_dest, red)]),
+          FlutterMap(
+            options: MapOptions(
+              initialCenter: LatLng(
+                (widget.pickup.latitude + widget.dest.latitude) / 2,
+                (widget.pickup.longitude + widget.dest.longitude) / 2,
+              ),
+              initialZoom: 15,
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.kuygo.kuygo_driver',
+              ),
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: _routePoints,
+                    strokeWidth: 5,
+                    color: accent,
+                  ),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
+                  _pin(widget.pickup, navy),
+                  _pin(widget.dest, red),
+                  if (_driverPos != null) _driverMarker(_driverPos!),
+                ],
+              ),
+            ],
+          ),
+          if (_routeSummary != null)
+            Positioned(
+              left: 12,
+              top: 12,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.alt_route_rounded,
+                        size: 15, color: accent),
+                    const SizedBox(width: 6),
+                    Text(
+                      _routeSummary!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: deep,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       );
 }
 
 // ───────── Splash ─────────
+Future<void> _loadDriverProfileFromFirestore(String? uid) async {
+  final data = await FirebaseService.instance.getDriverProfile(uid);
+  if (data == null) return;
+  final birth = data['birthDate'] is Map ? data['birthDate'] as Map : const {};
+  final vehicle = data['vehicle'] is Map ? data['vehicle'] as Map : const {};
+  final docs = data['documents'] is Map ? data['documents'] as Map : const {};
+
+  if ((data['name'] ?? '').toString().isNotEmpty) {
+    driverProfile.name = data['name'].toString();
+  }
+  if ((data['email'] ?? '').toString().isNotEmpty) {
+    driverProfile.email = data['email'].toString();
+  }
+  if ((data['phone'] ?? '').toString().isNotEmpty) {
+    driverProfile.phone = data['phone'].toString();
+  }
+  if ((data['bio'] ?? '').toString().isNotEmpty) {
+    driverProfile.bio = data['bio'].toString();
+  }
+  if ((data['address'] ?? '').toString().isNotEmpty) {
+    driverProfile.address = data['address'].toString();
+  }
+  if (birth['day'] is int) driverProfile.birthDay = birth['day'] as int;
+  if ((birth['month'] ?? '').toString().isNotEmpty) {
+    driverProfile.birthMonth = birth['month'].toString();
+  }
+  if (birth['year'] is int) driverProfile.birthYear = birth['year'] as int;
+  if ((vehicle['category'] ?? '').toString().isNotEmpty) {
+    driverProfile.vehicleCategory = vehicle['category'].toString();
+  }
+  if ((vehicle['brand'] ?? '').toString().isNotEmpty) {
+    driverProfile.vehicleBrand = vehicle['brand'].toString();
+  }
+  if ((vehicle['plateNumber'] ?? '').toString().isNotEmpty) {
+    driverProfile.plateNumber = vehicle['plateNumber'].toString();
+  }
+  if ((vehicle['photoName'] ?? '').toString().isNotEmpty) {
+    driverProfile.vehiclePhotoName = vehicle['photoName'].toString();
+  }
+  if ((docs['stnkNumber'] ?? '').toString().isNotEmpty) {
+    driverProfile.stnkNumber = docs['stnkNumber'].toString();
+  }
+  if ((docs['stnkPhotoName'] ?? '').toString().isNotEmpty) {
+    driverProfile.stnkPhotoName = docs['stnkPhotoName'].toString();
+  }
+  if ((docs['simNumber'] ?? '').toString().isNotEmpty) {
+    driverProfile.simNumber = docs['simNumber'].toString();
+  }
+  if ((docs['simPhotoName'] ?? '').toString().isNotEmpty) {
+    driverProfile.simPhotoName = docs['simPhotoName'].toString();
+  }
+}
+
+class _DriverLogoBadge extends StatelessWidget {
+  final double size;
+  const _DriverLogoBadge({this.size = 132});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size * 1.1,
+      child: CustomPaint(painter: _DriverLogoPainter()),
+    );
+  }
+}
+
+class _DriverLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final navyGradient = const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF032046), Color(0xFF083978)],
+    ).createShader(Rect.fromLTWH(0, 0, w, h));
+
+    final blueGradient = const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFF0B4696), Color(0xFF0B5BFF)],
+    ).createShader(Rect.fromLTWH(0, 0, w, h));
+
+    // Left rounded vertical stem of K
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.14, h * 0.30, w * 0.19, h * 0.56),
+        Radius.circular(w * 0.095),
+      ),
+      Paint()..shader = navyGradient,
+    );
+
+    // Lower diagonal leg (bright blue)
+    final lowerLeg = Path()
+      ..moveTo(w * 0.38, h * 0.55)
+      ..lineTo(w * 0.54, h * 0.45)
+      ..lineTo(w * 0.80, h * 0.77)
+      ..quadraticBezierTo(w * 0.84, h * 0.84, w * 0.76, h * 0.88)
+      ..quadraticBezierTo(w * 0.68, h * 0.91, w * 0.61, h * 0.83)
+      ..close();
+    canvas.drawPath(lowerLeg, Paint()..shader = blueGradient);
+
+    // Upper diagonal slash
+    final upperLeg = Path()
+      ..moveTo(w * 0.16, h * 0.78)
+      ..lineTo(w * 0.60, h * 0.36)
+      ..quadraticBezierTo(w * 0.67, h * 0.30, w * 0.77, h * 0.30)
+      ..lineTo(w * 0.82, h * 0.30)
+      ..lineTo(w * 0.33, h * 0.80)
+      ..quadraticBezierTo(w * 0.24, h * 0.88, w * 0.16, h * 0.78)
+      ..close();
+    canvas.drawPath(upperLeg, Paint()..shader = navyGradient);
+
+    // Floating blue location pin above top-right arm
+    final pinCx = w * 0.66;
+    final pinTop = h * 0.04;
+    final pinPath = Path()
+      ..moveTo(pinCx, h * 0.31)
+      ..cubicTo(pinCx - w * 0.20, h * 0.19, pinCx - w * 0.19, pinTop, pinCx, pinTop)
+      ..cubicTo(pinCx + w * 0.19, pinTop, pinCx + w * 0.20, h * 0.19, pinCx, h * 0.31)
+      ..close();
+    canvas.drawPath(
+      pinPath,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1D74FF), Color(0xFF0A4396)],
+        ).createShader(Rect.fromLTWH(pinCx - 26, pinTop, 52, 42)),
+    );
+    canvas.drawCircle(
+      Offset(pinCx, h * 0.145),
+      w * 0.064,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _DriverCityWavePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final wavePath = Path()
+      ..moveTo(0, h * 0.14)
+      ..cubicTo(w * 0.22, -h * 0.04, w * 0.42, h * 0.28, w * 0.68, h * 0.16)
+      ..cubicTo(w * 0.85, h * 0.08, w * 0.94, h * 0.05, w, h * 0.11)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(wavePath, Paint()..color = const Color(0xFF063F8C));
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, h * 0.14)
+        ..cubicTo(w * 0.22, -h * 0.04, w * 0.42, h * 0.28, w * 0.68, h * 0.16)
+        ..cubicTo(w * 0.85, h * 0.08, w * 0.94, h * 0.05, w, h * 0.11),
+      Paint()
+        ..color = const Color(0xFF031D40)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+
+    final baseY = h * 0.62;
+    final backSkyline = Paint()..color = const Color(0xFF91C2F2).withValues(alpha: 0.70);
+    final frontSkyline = Paint()..color = const Color(0xFF5C9EE5).withValues(alpha: 0.88);
+    const backHeights = [0.16, 0.22, 0.14, 0.26, 0.19, 0.28, 0.17, 0.24, 0.15, 0.27, 0.20, 0.18];
+    final bw = w / backHeights.length;
+    for (var i = 0; i < backHeights.length; i++) {
+      final bh = h * backHeights[i];
+      canvas.drawRect(Rect.fromLTWH(i * bw, baseY - bh, bw + 1, bh), backSkyline);
+    }
+    const frontHeights = [0.12, 0.20, 0.15, 0.23, 0.11, 0.19, 0.25, 0.14, 0.21, 0.16, 0.22, 0.13, 0.18, 0.12];
+    final fw = w / frontHeights.length;
+    for (var i = 0; i < frontHeights.length; i++) {
+      final fh = h * frontHeights[i];
+      canvas.drawRect(Rect.fromLTWH(i * fw + 2, baseY - fh, fw - 2, fh), frontSkyline);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
   @override
   State<SplashPage> createState() => _SplashPageState();
 }
 
-class _SplashPageState extends State<SplashPage> {
+class _SplashPageState extends State<SplashPage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _logoScale;
+  late final Animation<double> _logoFade;
+  late final Animation<double> _waveSlide;
+  late final Animation<double> _titleSlide;
+  late final Animation<double> _titleFade;
+  late final Animation<double> _roleSlide;
+  late final Animation<double> _roleFade;
+  late final Animation<double> _scooterProgress;
+
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(seconds: 2), () {
-      if (mounted) Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginPage()));
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3000),
+    );
+    _logoScale = Tween<double>(begin: 0.65, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.30, curve: Curves.easeOutBack)),
+    );
+    _logoFade = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.0, 0.22, curve: Curves.easeOut)),
+    );
+    _waveSlide = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.20, 0.56, curve: Curves.easeOutCubic)),
+    );
+    _titleSlide = Tween<double>(begin: 28.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.64, curve: Curves.easeOutCubic)),
+    );
+    _titleFade = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.32, 0.60, curve: Curves.easeOut)),
+    );
+    _roleSlide = Tween<double>(begin: 24.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.46, 0.78, curve: Curves.easeOutCubic)),
+    );
+    _roleFade = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.46, 0.74, curve: Curves.easeOut)),
+    );
+    _scooterProgress = Tween<double>(begin: -0.25, end: 0.52).animate(
+      CurvedAnimation(parent: _controller, curve: const Interval(0.30, 0.96, curve: Curves.easeOutCubic)),
+    );
+
+    _controller.forward();
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        unawaited(_navigateNext());
+      }
     });
   }
 
+  Future<void> _navigateNext() async {
+    if (!mounted) return;
+    final user = FirebaseService.instance.currentUser;
+    if (user != null) {
+      final role = await FirebaseService.instance.getAccountRole(user.uid);
+      if (!mounted) return;
+      if (role == 'passenger') {
+        await FirebaseService.instance.signOut();
+        if (!mounted) return;
+        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginPage()));
+        return;
+      }
+      await _loadDriverProfileFromFirestore(user.uid);
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const Shell()));
+    } else {
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginPage()));
+    }
+  }
+
   @override
-  Widget build(BuildContext c) => Scaffold(
-        backgroundColor: Colors.white,
-        body: Stack(children: [
-          const Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.navigation_rounded, size: 90, color: accent),
-            SizedBox(height: 16),
-            Brand(),
-          ])),
-          Align(
-              alignment: Alignment.bottomCenter,
-              child: Container(
-                height: 300,
-                decoration: const BoxDecoration(
-                    color: navy, borderRadius: BorderRadius.vertical(top: Radius.elliptical(500, 90))),
-                child: const Align(
-                    alignment: Alignment.topCenter,
-                    child: Padding(
-                        padding: EdgeInsets.only(top: 70),
-                        child: Icon(Icons.location_city, size: 120, color: Color(0xFF7FB1E8)))),
-              )),
-        ]),
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _speedLine(double width) => Container(
+        width: width,
+        height: 2.2,
+        decoration: BoxDecoration(
+          color: const Color(0xFF0B2545).withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(2),
+        ),
       );
+
+  @override
+  Widget build(BuildContext c) {
+    final screen = MediaQuery.of(c).size;
+    final waveHeight = screen.height * 0.45;
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) {
+          return Stack(
+            children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: -waveHeight * _waveSlide.value,
+                height: waveHeight,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    final h = constraints.maxHeight;
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned.fill(child: CustomPaint(painter: _DriverCityWavePainter())),
+                        Positioned(
+                          left: 0,
+                          bottom: h * 0.24,
+                          width: w * (0.28 + 0.50 * _controller.value.clamp(0.0, 1.0)),
+                          child: Row(
+                            children: [
+                              Expanded(child: Container(height: 4, color: const Color(0xFF042557))),
+                              Container(
+                                width: 18,
+                                height: 18,
+                                decoration: const BoxDecoration(color: Color(0xFF042557), shape: BoxShape.circle),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          left: (w * _scooterProgress.value) - 52,
+                          bottom: h * 0.29,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  _speedLine(22),
+                                  const SizedBox(height: 5),
+                                  _speedLine(30),
+                                  const SizedBox(height: 5),
+                                  _speedLine(18),
+                                ],
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.delivery_dining_rounded,
+                                size: 92,
+                                color: const Color(0xFF1F2937),
+                                shadows: [
+                                  Shadow(
+                                    color: Colors.black.withValues(alpha: 0.32),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: screen.height * 0.16,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Opacity(
+                      opacity: _logoFade.value,
+                      child: Transform.scale(
+                        scale: _logoScale.value,
+                        child: const _DriverLogoBadge(size: 132),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Opacity(
+                          opacity: _titleFade.value,
+                          child: Transform.translate(
+                            offset: Offset(_titleSlide.value, 0),
+                            child: RichText(
+                              text: const TextSpan(
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 40,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.0,
+                                  letterSpacing: -0.6,
+                                ),
+                                children: [
+                                  TextSpan(text: 'Kuy', style: TextStyle(color: Color(0xFF03244D))),
+                                  TextSpan(text: 'Go', style: TextStyle(color: Color(0xFF0B5BFF))),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Opacity(
+                          opacity: _roleFade.value,
+                          child: Transform.translate(
+                            offset: Offset(-_roleSlide.value, 0),
+                            child: const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Text(
+                                'Driver',
+                                style: TextStyle(
+                                  color: Color(0xFF0B3D78),
+                                  fontSize: 20,
+                                  fontFamily: 'Poppins',
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
 // ───────── Auth ─────────
@@ -434,6 +992,22 @@ class _LoginPageState extends State<LoginPage> {
   bool _googleLoading = false;
   String? _req(String? v) => (v == null || v.trim().isEmpty) ? 'Wajib diisi' : null;
 
+  Future<bool> _verifyDriverRole(String? uid) async {
+    final role = await FirebaseService.instance.getAccountRole(uid);
+    if (role == 'passenger') {
+      await FirebaseService.instance.signOut();
+      if (mounted) {
+        toast(
+          context,
+          'Akun ini terdaftar sebagai Penumpang. Silakan login di aplikasi KuyGo Passenger.',
+        );
+      }
+      return false;
+    }
+    await _loadDriverProfileFromFirestore(uid);
+    return true;
+  }
+
   Future<void> _handleLogin() async {
     if (!_k.currentState!.validate() || _loading || _googleLoading) return;
     setState(() => _loading = true);
@@ -442,15 +1016,18 @@ class _LoginPageState extends State<LoginPage> {
       password: _pw.text,
     );
     if (!mounted) return;
-    setState(() => _loading = false);
-
     if (res.success) {
+      final allowed = await _verifyDriverRole(res.uid);
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (!allowed) return;
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(builder: (_) => const Shell()),
         (r) => false,
       );
     } else {
+      setState(() => _loading = false);
       toast(context, res.errorMessage ?? 'Login driver gagal');
     }
   }
@@ -460,15 +1037,18 @@ class _LoginPageState extends State<LoginPage> {
     setState(() => _googleLoading = true);
     final res = await FirebaseService.instance.signInWithGoogle();
     if (!mounted) return;
-    setState(() => _googleLoading = false);
-
     if (res.success) {
+      final allowed = await _verifyDriverRole(res.uid);
+      if (!mounted) return;
+      setState(() => _googleLoading = false);
+      if (!allowed) return;
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(builder: (_) => const Shell()),
         (r) => false,
       );
     } else {
+      setState(() => _googleLoading = false);
       toast(context, res.errorMessage ?? 'Login Google gagal');
     }
   }
@@ -517,7 +1097,7 @@ class _LoginPageState extends State<LoginPage> {
                     const Text('Masuk ke akun driver',
                         style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: deep)),
                     const SizedBox(height: 20),
-                    Field('Nomor HP / Email', 'Masukkan nomor HP atau email', ctrl: _id, validator: _req),
+                    Field('Email', 'contoh@email.com', ctrl: _id, type: TextInputType.emailAddress, validator: _req),
                     Field('Password', 'Masukkan password', ctrl: _pw, obscure: true, validator: _req),
                     Align(
                         alignment: Alignment.centerRight,
@@ -1478,6 +2058,172 @@ class _HomePageState extends State<HomePage> {
   bool online = false;
   bool _checkingLocation = false;
   LatLng? _driverCoords;
+  int _orderCount = 0;
+  int _totalEarnings = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadHomeStats());
+  }
+
+  Future<void> _loadHomeStats() async {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) return;
+    try {
+      final snap = await fb.firestore!
+          .collection('payments')
+          .where('driverUid', isEqualTo: uid)
+          .get();
+      var sum = 0;
+      for (final doc in snap.docs) {
+        sum += _parseRupiah((doc.data()['totalAmount'] ?? '0').toString());
+      }
+      if (!mounted) return;
+      setState(() {
+        _orderCount = snap.docs.length;
+        _totalEarnings = sum;
+      });
+    } catch (_) {
+      // Abaikan jika offline.
+    }
+  }
+
+  Widget _buildIncomingOrders() {
+    final stream = FirebaseService.instance.watchSearchingOrders();
+    if (stream == null) return const SizedBox.shrink();
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: stream,
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? const [];
+        if (docs.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.only(top: 14),
+            child: Box(
+              Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Menunggu order masuk dari penumpang secara real-time...',
+                      style: TextStyle(color: grey, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              color: bg,
+            ),
+          );
+        }
+
+        final doc = docs.first;
+        final d = doc.data();
+        final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
+        final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
+        final fareText = (d['fareText'] ?? rp(kOrder.fare)).toString();
+        final rideType = (d['rideType'] ?? 'KuyRide Motor').toString();
+        final distKm = d['distanceKm'] is num
+            ? (d['distanceKm'] as num).toStringAsFixed(1)
+            : '${kOrder.km}';
+
+        return Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Box(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE6F7EE),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'Order Masuk • $rideType',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2EB872),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      fareText,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: navy,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                RouteInfo(pickup, dest, pickLabel: 'Jarak • $distKm km'),
+                const SizedBox(height: 12),
+                Btn('Terima Order', () async {
+                  final ok = await FirebaseService.instance.acceptOrder(
+                    orderDocId: doc.id,
+                    driverName: driverProfile.name,
+                    vehicleInfo: driverProfile.vehicleBrand,
+                    plateNumber: driverProfile.plateNumber,
+                  );
+                  if (!mounted) return;
+                  if (ok) {
+                    activeOrderDocId = doc.id;
+                    activeOrderCode = (d['orderCode'] ?? '').toString();
+                    final fareNum = _parseRupiah(fareText);
+                    final parsedKm = d['distanceKm'] is num
+                        ? (d['distanceKm'] as num).toDouble()
+                        : kOrder.km;
+                    final parsedMin = d['durationMinutes'] is num
+                        ? (d['durationMinutes'] as num).toInt()
+                        : kOrder.minutes;
+                    activeOrder = Order(
+                      pickup,
+                      (d['pickupAddress'] ?? '').toString(),
+                      dest,
+                      (d['destinationAddress'] ?? '').toString(),
+                      (d['passengerName'] ?? 'Penumpang').toString(),
+                      (d['passengerPhone'] ?? '').toString(),
+                      parsedKm,
+                      parsedMin,
+                      fareNum > 0 ? fareNum : kOrder.fare,
+                    );
+                    if (d['pickupLat'] is num && d['pickupLng'] is num) {
+                      activePickupCoords = LatLng(
+                        (d['pickupLat'] as num).toDouble(),
+                        (d['pickupLng'] as num).toDouble(),
+                      );
+                    }
+                    if (d['destLat'] is num && d['destLng'] is num) {
+                      activeDestCoords = LatLng(
+                        (d['destLat'] as num).toDouble(),
+                        (d['destLng'] as num).toDouble(),
+                      );
+                    }
+                    go(context, const StartTripPage());
+                  } else {
+                    toast(context, 'Gagal menerima order. Coba lagi.');
+                  }
+                }),
+              ],
+            ),
+            color: const Color(0xFFF4F8FF),
+          ),
+        );
+      },
+    );
+  }
 
   Future<void> _set(bool v) async {
     if (v == online && !_checkingLocation) return;
@@ -1625,10 +2371,10 @@ class _HomePageState extends State<HomePage> {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 14),
               decoration: BoxDecoration(border: Border.all(color: line), borderRadius: BorderRadius.circular(16)),
-              child: const Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                Stat('Order hari ini', '19'),
-                SizedBox(height: 40, child: VerticalDivider()),
-                Stat('Pendapatan hari ini', 'Rp 191.000'),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                Stat('Order tercatat', '$_orderCount'),
+                const SizedBox(height: 40, child: VerticalDivider()),
+                Stat('Total pendapatan', rp(_totalEarnings)),
               ]),
             ),
             const SizedBox(height: 16),
@@ -1652,6 +2398,7 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(width: 10),
                 _quick(Icons.person, 'Profil', () => widget.onTab(3)),
               ]),
+              _buildIncomingOrders(),
             ],
           ])),
         ])),
@@ -1705,11 +2452,21 @@ class StartTripPage extends StatelessWidget {
   Widget build(BuildContext c) => Scaffold(
         body: Column(children: [
           const Header('Mulai perjalanan'),
-          const Expanded(child: MapMock()),
+          Expanded(
+            child: MapMock(
+              pickup: activePickupCoords,
+              dest: activeDestCoords,
+            ),
+          ),
           Sheet([
             const PassengerRow(),
             const SizedBox(height: 14),
-            RouteInfo('${kOrder.pickup}\n${kOrder.pickupCity}', kOrder.dest),
+            RouteInfo(
+              activeOrder.pickupCity.isEmpty
+                  ? activeOrder.pickup
+                  : '${activeOrder.pickup}\n${activeOrder.pickupCity}',
+              activeOrder.dest,
+            ),
             const SizedBox(height: 10),
             Center(
                 child: Column(children: [
@@ -1722,10 +2479,16 @@ class StartTripPage extends StatelessWidget {
                 child: Btn('Chat', () => go(c, const ChatListPage(back: true)), outline: true),
               ),
               const SizedBox(width: 12),
-              Expanded(child: Btn('Telepon', () => go(c, const CallPage('Taki')), outline: true)),
+              Expanded(child: Btn('Telepon', () => go(c, CallPage(activeOrder.passenger)), outline: true)),
             ]),
             const SizedBox(height: 12),
-            Btn('Mulai perjalanan', () => go(c, const TripPage())),
+            Btn('Mulai perjalanan', () {
+              final docId = activeOrderDocId;
+              if (docId != null) {
+                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'on_trip'));
+              }
+              go(c, const TripPage());
+            }),
           ]),
         ]),
       );
@@ -1747,11 +2510,16 @@ class _TripPageState extends State<TripPage> {
 
   @override
   Widget build(BuildContext c) {
-    final subs = ['Menuju ${kOrder.pickup}', 'Menuju ${kOrder.dest}', 'Tiba di ${kOrder.dest}'];
+    final subs = ['Menuju ${activeOrder.pickup}', 'Menuju ${activeOrder.dest}', 'Tiba di ${activeOrder.dest}'];
     return Scaffold(
       body: Column(children: [
         const Header('Navigasi order'),
-        const Expanded(child: MapMock()),
+        Expanded(
+          child: MapMock(
+            pickup: activePickupCoords,
+            dest: activeDestCoords,
+          ),
+        ),
         Sheet([
           const PassengerRow(),
           const SizedBox(height: 16),
@@ -1766,7 +2534,7 @@ class _TripPageState extends State<TripPage> {
             Text('Tiba', style: TextStyle(fontSize: 12)),
           ]),
           const SizedBox(height: 14),
-          RouteInfo(kOrder.pickup, kOrder.dest, pickLabel: 'Lokasi jemput'),
+          RouteInfo(activeOrder.pickup, activeOrder.dest, pickLabel: 'Lokasi jemput'),
           const SizedBox(height: 16),
           Btn(btns[stage], () {
             if (stage < 2) {
@@ -1781,36 +2549,135 @@ class _TripPageState extends State<TripPage> {
   }
 }
 
-class PaymentPage extends StatelessWidget {
+class PaymentPage extends StatefulWidget {
   const PaymentPage({super.key});
   @override
-  Widget build(BuildContext c) => Scaffold(
-        body: Column(children: [
-          const Header('Pembayaran'),
-          Expanded(
-              child: ListView(padding: const EdgeInsets.all(16), children: [
+  State<PaymentPage> createState() => _PaymentPageState();
+}
+
+class _PaymentPageState extends State<PaymentPage> {
+  static const _methods = [
+    ('gopay', 'GoPay', 'e-wallet', Color(0xFF00AED6), Icons.account_balance_wallet),
+    ('midtrans', 'Midtrans / QRIS', 'pembayaran otomatis', Color(0xFF2962FF), Icons.qr_code_2),
+    ('cash', 'Tunai / Cash', 'bayar langsung ke driver', Color(0xFF2EB872), Icons.payments_outlined),
+  ];
+
+  String _selectedId = 'gopay';
+  late final String _orderCode =
+      (activeOrderCode != null && activeOrderCode!.isNotEmpty)
+          ? activeOrderCode!
+          : 'KYG-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+  bool _saving = false;
+
+  (String, String, String, Color, IconData) get _current =>
+      _methods.firstWhere((m) => m.$1 == _selectedId, orElse: () => _methods.first);
+
+  Future<void> _confirmAndFinish() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final selected = _current;
+    await FirebaseService.instance.recordPayment(
+      paymentMethodId: selected.$1,
+      paymentMethodName: selected.$2,
+      totalAmount: rp(activeOrder.fare),
+      orderId: _orderCode,
+      driverUid: FirebaseService.instance.currentUid,
+    );
+    final docId = activeOrderDocId;
+    if (docId != null) {
+      unawaited(FirebaseService.instance.updateOrderStatus(docId, 'completed'));
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SummaryPage(
+          orderCode: _orderCode,
+          paymentMethod: selected.$2,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final selected = _current;
+    return Scaffold(
+      body: Column(children: [
+        const Header('Pembayaran'),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.all(16), children: [
             Box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Detail Tarif', style: TextStyle(fontWeight: FontWeight.w700, color: deep)),
-              Kv('Tarif perjalanan', rp(kOrder.fare)),
-              const Kv('Metode', 'GoPay'),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('ID: #$_orderCode', style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 13)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF4E5),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      'Menunggu Pembayaran',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFE67E22)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               const Divider(),
-              Kv('Total', rp(kOrder.fare), big: true),
+              const Text('Detail Tarif', style: TextStyle(fontWeight: FontWeight.w700, color: deep)),
+              Kv('Tarif perjalanan', rp(activeOrder.fare)),
+              const Kv('Biaya layanan', 'Rp 0'),
+              Kv('Metode', selected.$2),
+              const Divider(),
+              Kv('Total', rp(activeOrder.fare), big: true),
             ])),
             const SizedBox(height: 14),
             Box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Metode Pembayaran', style: TextStyle(fontWeight: FontWeight.w700, color: deep)),
-              const SizedBox(height: 12),
-              Box(
-                  const Row(children: [
-                    CircleAvatar(backgroundColor: Color(0xFF00AED6), child: Icon(Icons.account_balance_wallet, color: Colors.white)),
-                    SizedBox(width: 12),
-                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('GoPay', style: TextStyle(fontWeight: FontWeight.w700)),
-                      Text('e-wallet', style: TextStyle(color: grey, fontSize: 12)),
-                    ]),
-                  ]),
-                  color: bg),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              ..._methods.map((m) {
+                final active = m.$1 == _selectedId;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _selectedId = m.$1),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: active ? const Color(0xFFEFF5FF) : bg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: active ? accent : line,
+                          width: active ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(children: [
+                        CircleAvatar(
+                          backgroundColor: m.$4,
+                          child: Icon(m.$5, color: Colors.white, size: 20),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(m.$2, style: const TextStyle(fontWeight: FontWeight.w700, color: deep)),
+                            Text(m.$3, style: const TextStyle(color: grey, fontSize: 12)),
+                          ]),
+                        ),
+                        Icon(
+                          active ? Icons.check_circle : Icons.radio_button_unchecked,
+                          color: active ? accent : grey,
+                        ),
+                      ]),
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 4),
               Row(children: [
                 const CircleAvatar(backgroundColor: Color(0xFFC5D5E8), child: Icon(Icons.person, color: navy)),
                 const SizedBox(width: 12),
@@ -1820,22 +2687,35 @@ class PaymentPage extends StatelessWidget {
                 ]),
               ]),
             ])),
-            const SizedBox(height: 28),
-            Btn('Selesaikan Perjalanan', () => go(c, const SummaryPage())),
-          ])),
-        ]),
-      );
+            const SizedBox(height: 24),
+            Btn(
+              'Konfirmasi & Selesaikan Perjalanan',
+              _confirmAndFinish,
+              loading: _saving,
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
 }
 
-Widget _detailGrid() => Box(Column(children: [
-      Kv('Jarak tempuh', '${kOrder.km} km'),
-      Kv('Durasi', '${kOrder.minutes} menit'),
-      Kv('Tarif', rp(kOrder.fare)),
-      Kv('Pendapatan', rp(kOrder.fare)),
+Widget _detailGrid({String paymentMethod = 'GoPay'}) => Box(Column(children: [
+      Kv('Jarak tempuh', '${activeOrder.km} km'),
+      Kv('Durasi', '${activeOrder.minutes} menit'),
+      Kv('Tarif', rp(activeOrder.fare)),
+      Kv('Metode Pembayaran', paymentMethod),
+      Kv('Pendapatan', rp(activeOrder.fare)),
     ]));
 
 class SummaryPage extends StatelessWidget {
-  const SummaryPage({super.key});
+  final String orderCode;
+  final String paymentMethod;
+  const SummaryPage({
+    super.key,
+    this.orderCode = 'KYG-123456',
+    this.paymentMethod = 'GoPay',
+  });
   @override
   Widget build(BuildContext c) => Scaffold(
         body: Column(children: [
@@ -1846,36 +2726,89 @@ class SummaryPage extends StatelessWidget {
             const Icon(Icons.check_circle, size: 90, color: Color(0xFF2EB872)),
             const SizedBox(height: 8),
             const Text('Perjalanan Selesai!', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: deep)),
-            const Text('Terima kasih sudah mengantar\npenumpang dengan aman.', textAlign: TextAlign.center, style: TextStyle(color: grey)),
+            const Text('Pembayaran telah dikonfirmasi & tercatat.', textAlign: TextAlign.center, style: TextStyle(color: grey)),
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE6F7EE),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text(
+                  'Status: Lunas',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2EB872)),
+                ),
+              ),
+            ),
             const SizedBox(height: 20),
-            _detailGrid(),
+            _detailGrid(paymentMethod: paymentMethod),
             const SizedBox(height: 20),
             Btn('Kembali ke Beranda', () => home(c)),
             const SizedBox(height: 10),
-            Btn('Lihat Rincian Perjalanan', () => go(c, const TripDetailPage()), outline: true),
+            Btn(
+              'Lihat Rincian Perjalanan',
+              () => go(
+                c,
+                TripDetailPage(
+                  orderCode: orderCode,
+                  paymentMethod: paymentMethod,
+                ),
+              ),
+              outline: true,
+            ),
           ])),
         ]),
       );
 }
 
 class TripDetailPage extends StatelessWidget {
-  const TripDetailPage({super.key});
+  final String orderCode;
+  final String paymentMethod;
+  const TripDetailPage({
+    super.key,
+    this.orderCode = 'KYG-123456',
+    this.paymentMethod = 'GoPay',
+  });
   @override
   Widget build(BuildContext c) => Scaffold(
         body: Column(children: [
           const Header('Rincian perjalanan'),
           Expanded(
               child: ListView(padding: const EdgeInsets.all(16), children: [
-            const Text('Order #KYG123456', style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Order #$orderCode', style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F7EE),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Lunas',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF2EB872)),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
-            Box(RouteInfo('${kOrder.pickup}\n${kOrder.pickupCity}', '${kOrder.dest}\n${kOrder.destAddr}')),
+            Box(RouteInfo(
+              activeOrder.pickupCity.isEmpty
+                  ? activeOrder.pickup
+                  : '${activeOrder.pickup}\n${activeOrder.pickupCity}',
+              activeOrder.destAddr.isEmpty
+                  ? activeOrder.dest
+                  : '${activeOrder.dest}\n${activeOrder.destAddr}',
+            )),
             const SizedBox(height: 12),
             Box(Column(children: [
-              Kv('Jarak tempuh', '${kOrder.km} km'),
-              Kv('Durasi', '${kOrder.minutes} menit'),
-              Kv('Tarif', rp(kOrder.fare)),
-              const Kv('Metode Pembayaran', 'GoPay'),
-              Kv('Pendapatan', rp(kOrder.fare)),
+              Kv('Jarak tempuh', '${activeOrder.km} km'),
+              Kv('Durasi', '${activeOrder.minutes} menit'),
+              Kv('Tarif', rp(activeOrder.fare)),
+              Kv('Metode Pembayaran', paymentMethod),
+              Kv('Pendapatan', rp(activeOrder.fare)),
             ])),
             const SizedBox(height: 20),
             Btn('Selesai', () => home(c)),
@@ -2282,79 +3215,352 @@ class HistoryPage extends StatefulWidget {
 class _HistoryPageState extends State<HistoryPage> {
   static const tabs = ['Semua', 'Selesai', 'Diproses', 'Dibatalkan'];
   int t = 0;
+  bool _loading = true;
+  List<(String, String, int, String, String)> _items = const [];
+
   @override
-  Widget build(BuildContext c) => Scaffold(
-        body: Column(children: [
-          Header('Riwayat order', back: widget.back),
-          SizedBox(
-              height: 56,
-              child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), children: [
-                for (var i = 0; i < tabs.length; i++)
-                  Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(tabs[i]),
-                        selected: t == i,
-                        selectedColor: navy,
-                        labelStyle: TextStyle(color: t == i ? Colors.white : navy),
-                        showCheckmark: false,
-                        onSelected: (_) => setState(() => t = i),
-                      )),
-              ])),
-          Expanded(
-              child: t >= 2
-                  ? Center(child: Text('Maaf, belum ada perjalanan yang ${t == 2 ? 'diproses' : 'dibatalkan'}', style: const TextStyle(color: grey)))
-                  : ListView(padding: const EdgeInsets.all(16), children: [
-                      for (final o in _orders)
-                        Padding(
+  void initState() {
+    super.initState();
+    unawaited(_loadHistory());
+  }
+
+  Future<void> _loadHistory() async {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _items = _orders
+            .map((o) => (o.$1, o.$2, o.$3, o.$4, 'completed'))
+            .toList();
+      });
+      return;
+    }
+
+    try {
+      final snap = await fb.firestore!
+          .collection('orders')
+          .where('driverUid', isEqualTo: uid)
+          .get();
+      final rows = <(String, String, int, String, String, int)>[];
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final pickup = (d['pickupTitle'] ?? '-').toString();
+        final dest = (d['destinationTitle'] ?? '-').toString();
+        final fare = _parseRupiah((d['fareText'] ?? '0').toString());
+        final status = (d['status'] ?? 'completed').toString();
+        var millis = 0;
+        var label = (d['orderCode'] ?? doc.id).toString();
+        final ts = d['updatedAt'] ?? d['createdAt'];
+        if (ts is Timestamp) {
+          final dt = ts.toDate().toLocal();
+          millis = dt.millisecondsSinceEpoch;
+          final hh = dt.hour.toString().padLeft(2, '0');
+          final mm = dt.minute.toString().padLeft(2, '0');
+          label = '${dt.day}/${dt.month}/${dt.year} • $hh:$mm';
+        }
+        rows.add((pickup, dest, fare, label, status, millis));
+      }
+      rows.sort((a, b) => b.$6.compareTo(a.$6));
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _items = rows.map((r) => (r.$1, r.$2, r.$3, r.$4, r.$5)).toList();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _items = _orders
+            .map((o) => (o.$1, o.$2, o.$3, o.$4, 'completed'))
+            .toList();
+      });
+    }
+  }
+
+  List<(String, String, int, String, String)> get _filtered {
+    if (t == 0) return _items;
+    if (t == 1) return _items.where((o) => o.$5 == 'completed').toList();
+    if (t == 2) {
+      return _items
+          .where((o) => o.$5 == 'accepted' || o.$5 == 'on_trip' || o.$5 == 'searching')
+          .toList();
+    }
+    return _items.where((o) => o.$5 == 'cancelled').toList();
+  }
+
+  (String, Color) _statusBadge(String status) {
+    switch (status) {
+      case 'completed':
+        return ('Selesai', const Color(0xFF2EB872));
+      case 'cancelled':
+        return ('Dibatalkan', red);
+      case 'accepted':
+      case 'on_trip':
+        return ('Diproses', accent);
+      default:
+        return ('Menunggu', grey);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final list = _filtered;
+    return Scaffold(
+      body: Column(children: [
+        Header('Riwayat order', back: widget.back),
+        SizedBox(
+            height: 56,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10), children: [
+              for (var i = 0; i < tabs.length; i++)
+                Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(tabs[i]),
+                      selected: t == i,
+                      selectedColor: navy,
+                      labelStyle: TextStyle(color: t == i ? Colors.white : navy),
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => t = i),
+                    )),
+            ])),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadHistory,
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : list.isEmpty
+                    ? ListView(children: [
+                        const SizedBox(height: 80),
+                        Center(
+                          child: Text(
+                            t == 0
+                                ? 'Belum ada riwayat order.'
+                                : 'Belum ada perjalanan pada kategori ${tabs[t].toLowerCase()}.',
+                            style: const TextStyle(color: grey),
+                          ),
+                        ),
+                      ])
+                    : ListView(padding: const EdgeInsets.all(16), children: [
+                        for (final o in list)
+                          Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Box(Row(children: [
                               Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text('${o.$1} → ${o.$2}', style: const TextStyle(fontWeight: FontWeight.w600, color: deep)),
-                                const SizedBox(height: 4),
-                                Text(o.$4, style: const TextStyle(color: grey, fontSize: 12)),
-                              ])),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text('${o.$1} → ${o.$2}', style: const TextStyle(fontWeight: FontWeight.w600, color: deep)),
+                                  const SizedBox(height: 4),
+                                  Text(o.$4, style: const TextStyle(color: grey, fontSize: 12)),
+                                ]),
+                              ),
                               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                                 Text(rp(o.$3), style: const TextStyle(fontWeight: FontWeight.w700, color: navy)),
-                                const Text('Selesai', style: TextStyle(color: Color(0xFF2EB872), fontSize: 12)),
+                                Text(
+                                  _statusBadge(o.$5).$1,
+                                  style: TextStyle(color: _statusBadge(o.$5).$2, fontSize: 12),
+                                ),
                               ]),
-                            ]))),
-                    ])),
-        ]),
-      );
+                            ])),
+                          ),
+                      ]),
+          ),
+        ),
+      ]),
+    );
+  }
 }
 
-class EarningsPage extends StatelessWidget {
+int _parseRupiah(String raw) {
+  final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+  return int.tryParse(digits) ?? 0;
+}
+
+class EarningsPage extends StatefulWidget {
   const EarningsPage({super.key});
   @override
+  State<EarningsPage> createState() => _EarningsPageState();
+}
+
+class _EarningsPageState extends State<EarningsPage> {
+  static const _fallbackItems = <(String, String, int)>[
+    ('07 Oktober', 'GoPay', 12000),
+    ('06 Oktober', 'Midtrans / QRIS', 22000),
+    ('05 Oktober', 'Tunai / Cash', 16000),
+    ('04 Oktober', 'GoPay', 20000),
+    ('03 Oktober', 'Tunai / Cash', 15000),
+  ];
+
+  bool _loading = true;
+  bool _fromFirestore = false;
+  int _total = 0;
+  int _count = 0;
+  List<(String, String, int)> _items = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadEarnings());
+  }
+
+  Future<void> _loadEarnings() async {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _fromFirestore = false;
+        _items = _fallbackItems;
+        _count = _fallbackItems.length;
+        _total = _fallbackItems.fold(0, (a, b) => a + b.$3);
+      });
+      return;
+    }
+
+    try {
+      final snap = await fb.firestore!
+          .collection('payments')
+          .where('driverUid', isEqualTo: uid)
+          .get();
+
+      final rows = <(String, String, int, int)>[];
+      var sum = 0;
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final amount = _parseRupiah((d['totalAmount'] ?? '0').toString());
+        sum += amount;
+        final method = (d['methodName'] ?? 'Pembayaran').toString();
+        final orderId = (d['orderId'] ?? doc.id).toString();
+        final ts = d['paidAt'];
+        var millis = 0;
+        var label = orderId;
+        if (ts is Timestamp) {
+          final dt = ts.toDate().toLocal();
+          millis = dt.millisecondsSinceEpoch;
+          final hh = dt.hour.toString().padLeft(2, '0');
+          final mm = dt.minute.toString().padLeft(2, '0');
+          label = '${dt.day}/${dt.month}/${dt.year} • $hh:$mm';
+        }
+        rows.add((label, method, amount, millis));
+      }
+      rows.sort((a, b) => b.$4.compareTo(a.$4));
+
+      if (!mounted) return;
+      if (rows.isEmpty) {
+        setState(() {
+          _loading = false;
+          _fromFirestore = true;
+          _items = const [];
+          _total = 0;
+          _count = 0;
+        });
+      } else {
+        setState(() {
+          _loading = false;
+          _fromFirestore = true;
+          _items = rows.map((r) => (r.$1, r.$2, r.$3)).toList();
+          _total = sum;
+          _count = rows.length;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _fromFirestore = false;
+        _items = _fallbackItems;
+        _count = _fallbackItems.length;
+        _total = _fallbackItems.fold(0, (a, b) => a + b.$3);
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext c) {
-    const total = 191000, count = 19;
+    final avg = _count == 0 ? 0 : (_total / _count).round();
     return Scaffold(
       body: Column(children: [
         const Header('Pendapatan'),
         Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadEarnings,
             child: ListView(padding: const EdgeInsets.all(16), children: [
-          Box(Column(children: [
-            const Text('Total Pendapatan', style: TextStyle(color: grey)),
-            Text(rp(total), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: navy)),
-            const Text('1 - 7 Oktober 2026', style: TextStyle(color: grey, fontSize: 12)),
-            const Divider(height: 28),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              const Stat('Order selesai', '$count'),
-              Stat('Rata-rata per order', rp((total / count).round())),
+              Box(Column(children: [
+                Text(
+                  _fromFirestore
+                      ? 'Total Pendapatan (Firestore)'
+                      : 'Total Pendapatan (Mode Demo)',
+                  style: const TextStyle(color: grey),
+                ),
+                const SizedBox(height: 4),
+                _loading
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: CircularProgressIndicator(),
+                      )
+                    : Text(
+                        rp(_total),
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w800,
+                          color: navy,
+                        ),
+                      ),
+                Text(
+                  _fromFirestore
+                      ? 'Tersinkron otomatis dari transaksi lunas'
+                      : 'Hubungkan Firebase untuk data real-time',
+                  style: const TextStyle(color: grey, fontSize: 12),
+                ),
+                const Divider(height: 28),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  Stat('Order selesai', '$_count'),
+                  Stat('Rata-rata per order', rp(avg)),
+                ]),
+              ])),
+              const SizedBox(height: 16),
+              const Text(
+                'Riwayat Pendapatan',
+                style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16),
+              ),
+              const SizedBox(height: 8),
+              if (!_loading && _items.isEmpty)
+                const Box(
+                  Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 18),
+                      child: Text(
+                        'Belum ada transaksi selesai.\nSelesaikan order untuk melihat pendapatan real-time.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: grey),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                for (final e in _items)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Box(
+                      Row(children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(e.$1, style: const TextStyle(fontWeight: FontWeight.w600, color: deep)),
+                              Text(e.$2, style: const TextStyle(color: grey, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        Text(rp(e.$3), style: const TextStyle(fontWeight: FontWeight.w700, color: navy)),
+                      ]),
+                      pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                  ),
             ]),
-          ])),
-          const SizedBox(height: 16),
-          const Text('Riwayat Pendapatan', style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16)),
-          const SizedBox(height: 8),
-          for (final e in const [
-            ('07 Oktober', 12000), ('06 Oktober', 22000), ('05 Oktober', 16000), ('04 Oktober', 20000), ('03 Oktober', 15000),
-          ])
-            Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Box(Kv(e.$1, rp(e.$2)), pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 6))),
-        ])),
+          ),
+        ),
       ]),
     );
   }

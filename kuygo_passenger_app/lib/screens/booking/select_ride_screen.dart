@@ -4,6 +4,8 @@ import 'package:latlong2/latlong.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/firebase_service.dart';
+import '../../core/services/osrm_route_service.dart';
 import '../../core/services/payment_store.dart';
 import '../../core/services/ride_booking_store.dart';
 import '../../core/widgets/curved_navy_header.dart';
@@ -23,6 +25,7 @@ class _SelectRideScreenState extends State<SelectRideScreen> {
 
   double? _routeDistanceKm;
   int? _routeDurationMinutes;
+  List<LatLng> _routePoints = const [];
   bool _directionsRequested = false;
 
   void _loadDirections(RideBookingStore booking) {
@@ -30,6 +33,18 @@ class _SelectRideScreenState extends State<SelectRideScreen> {
     _directionsRequested = true;
     final pickup = booking.pickupCoords;
     final dest = booking.destinationCoords;
+    _routePoints = [pickup, dest];
+
+    // Ambil rute jalan asli via OSRM (gratis, tanpa API key)
+    OsrmRouteService.fetchRoute(origin: pickup, destination: dest).then((route) {
+      if (!mounted || route == null) return;
+      setState(() {
+        _routePoints = route.points;
+        _routeDistanceKm = route.distanceKm;
+        _routeDurationMinutes = route.durationMinutes;
+      });
+    });
+
     ApiService.instance
         .fetchDirections(
           originLat: pickup.latitude,
@@ -78,40 +93,115 @@ class _SelectRideScreenState extends State<SelectRideScreen> {
       booking.orderCode = res.data?['order_code'] as String?;
     }
 
+    // Sinkronkan order ke Firestore agar Driver yang Online langsung melihatnya real-time.
+    booking.firestoreOrderId = await FirebaseService.instance.createOrder(
+      pickupTitle: booking.pickupTitle,
+      pickupAddress: booking.pickupAddress,
+      pickupLat: booking.pickupCoords.latitude,
+      pickupLng: booking.pickupCoords.longitude,
+      destinationTitle: booking.destinationTitle,
+      destinationAddress: booking.destinationAddress,
+      destLat: booking.destinationCoords.latitude,
+      destLng: booking.destinationCoords.longitude,
+      rideType: rideTitle,
+      fareText: price,
+      distanceKm: distanceKm,
+      durationMinutes: durationMinutes,
+      orderCode: booking.orderCode,
+    );
+
     if (!mounted) return;
     setState(() => _submitting = false);
     Navigator.pushNamed(context, AppConstants.searchingDriverRoute);
   }
 
-  final List<Map<String, dynamic>> _motorOptions = [
-    {
-      'title': 'KuyRide Motor',
-      'icon': Icons.two_wheeler_rounded,
-      'desc': '1 Penumpang • 3-5 mnt',
-      'price': 'Rp 14.000',
-    },
-    {
-      'title': 'KuyRide Hemat',
-      'icon': Icons.electric_moped_rounded,
-      'desc': '1 Penumpang • 5-8 mnt',
-      'price': 'Rp 11.000',
-    },
-  ];
+  static String _formatRupiah(int amount) {
+    final s = amount.toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write('.');
+      buf.write(s[i]);
+    }
+    return 'Rp $buf';
+  }
 
-  final List<Map<String, dynamic>> _carOptions = [
-    {
-      'title': 'KuyCar Mobil',
-      'icon': Icons.directions_car_rounded,
-      'desc': '1-4 Penumpang • 5-10 mnt',
-      'price': 'Rp 35.000',
-    },
-    {
-      'title': 'KuyCar XL',
-      'icon': Icons.airport_shuttle_rounded,
-      'desc': '1-6 Penumpang • 8-12 mnt',
-      'price': 'Rp 48.000',
-    },
-  ];
+  /// Hitung tarif dinamis mengikuti skema umum Gojek/ride-hailing Indonesia:
+  /// tarif dasar mencakup 2 km pertama, sisanya per km, dibulatkan ke Rp 1.000.
+  static int _calculateFare({
+    required double distanceKm,
+    required int baseFare,
+    required int perKmRate,
+    required int minFare,
+  }) {
+    final extraKm = distanceKm > 2.0 ? (distanceKm - 2.0) : 0.0;
+    final raw = baseFare + (extraKm * perKmRate);
+    final rounded = ((raw / 1000).ceil() * 1000).toInt();
+    return rounded < minFare ? minFare : rounded;
+  }
+
+  List<Map<String, dynamic>> _buildMotorOptions(
+    double distanceKm,
+    int durationMinutes,
+  ) {
+    final motorFare = _calculateFare(
+      distanceKm: distanceKm,
+      baseFare: 8000,
+      perKmRate: 2500,
+      minFare: 8000,
+    );
+    final hematFare = _calculateFare(
+      distanceKm: distanceKm,
+      baseFare: 7000,
+      perKmRate: 2000,
+      minFare: 7000,
+    );
+    return [
+      {
+        'title': 'KuyRide Motor',
+        'icon': Icons.two_wheeler_rounded,
+        'desc': '1 Penumpang • ~$durationMinutes mnt',
+        'price': _formatRupiah(motorFare),
+      },
+      {
+        'title': 'KuyRide Hemat',
+        'icon': Icons.electric_moped_rounded,
+        'desc': '1 Penumpang • ~${durationMinutes + 2} mnt',
+        'price': _formatRupiah(hematFare),
+      },
+    ];
+  }
+
+  List<Map<String, dynamic>> _buildCarOptions(
+    double distanceKm,
+    int durationMinutes,
+  ) {
+    final carFare = _calculateFare(
+      distanceKm: distanceKm,
+      baseFare: 15000,
+      perKmRate: 4500,
+      minFare: 15000,
+    );
+    final xlFare = _calculateFare(
+      distanceKm: distanceKm,
+      baseFare: 20000,
+      perKmRate: 6000,
+      minFare: 20000,
+    );
+    return [
+      {
+        'title': 'KuyCar Mobil',
+        'icon': Icons.directions_car_rounded,
+        'desc': '1-4 Penumpang • ~${durationMinutes + 2} mnt',
+        'price': _formatRupiah(carFare),
+      },
+      {
+        'title': 'KuyCar XL',
+        'icon': Icons.airport_shuttle_rounded,
+        'desc': '1-6 Penumpang • ~${durationMinutes + 4} mnt',
+        'price': _formatRupiah(xlFare),
+      },
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +222,9 @@ class _SelectRideScreenState extends State<SelectRideScreen> {
     final durationMinutes = _routeDurationMinutes ?? booking.estimatedMinutes;
     final distanceLabel =
         '${distanceKm.toStringAsFixed(1)} km • $durationMinutes menit';
-    final currentOptions = _selectedType == 0 ? _motorOptions : _carOptions;
+    final currentOptions = _selectedType == 0
+        ? _buildMotorOptions(distanceKm, durationMinutes)
+        : _buildCarOptions(distanceKm, durationMinutes);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -185,10 +277,9 @@ class _SelectRideScreenState extends State<SelectRideScreen> {
                           PolylineLayer(
                             polylines: [
                               Polyline(
-                                points: [
-                                  pickupCoords,
-                                  destCoords,
-                                ],
+                                points: _routePoints.length >= 2
+                                    ? _routePoints
+                                    : [pickupCoords, destCoords],
                                 strokeWidth: 4.5,
                                 color: AppColors.accentBlue,
                               ),

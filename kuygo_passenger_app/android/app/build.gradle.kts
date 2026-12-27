@@ -21,40 +21,19 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.kuygo.kuygo_passenger"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         multiDexEnabled = true
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resValue("string", "app_name", "KuyGo")
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
-        }
-    }
-
-    flavorDimensions += "app"
-    productFlavors {
-        create("passenger") {
-            dimension = "app"
-            applicationId = "com.kuygo.kuygo_passenger"
-            resValue("string", "app_name", "KuyGo")
-        }
-        create("driver") {
-            dimension = "app"
-            applicationId = "com.kuygo.kuygo_driver"
-            resValue("string", "app_name", "KuyGo Driver")
         }
     }
 }

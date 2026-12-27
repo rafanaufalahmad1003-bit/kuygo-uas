@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme/app_theme.dart';
 import 'core/constants/app_constants.dart';
+import 'core/services/app_settings_controller.dart';
 import 'core/services/firebase_service.dart';
 import 'core/services/notification_service.dart';
 
@@ -64,11 +65,17 @@ class KuyGoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: AppConstants.appName,
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      navigatorKey: appNavigatorKey,
+    return ListenableBuilder(
+      listenable: AppSettingsController.instance,
+      builder: (context, _) {
+        final settings = AppSettingsController.instance;
+        return MaterialApp(
+          title: AppConstants.appName,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: settings.themeMode,
+          navigatorKey: appNavigatorKey,
 
       // ── Initial Route ──
       initialRoute: AppConstants.splashRoute,
@@ -150,11 +157,13 @@ class KuyGoApp extends StatelessWidget {
       },
 
       // ── Unknown Route Fallback ──
-      onUnknownRoute: (settings) => MaterialPageRoute(
-        builder: (_) => const Scaffold(
-          body: Center(child: Text('Halaman tidak ditemukan')),
-        ),
-      ),
+          onUnknownRoute: (settings) => MaterialPageRoute(
+            builder: (_) => const Scaffold(
+              body: Center(child: Text('Halaman tidak ditemukan')),
+            ),
+          ),
+        );
+      },
     );
   }
 }

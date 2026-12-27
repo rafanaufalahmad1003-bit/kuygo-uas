@@ -18,6 +18,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _currentNavIndex = 0;
+  int _serviceSlideIndex = 0;
+  final PageController _servicePageController = PageController(
+    viewportFraction: 0.92,
+  );
 
   // ═══ STATE PENJEMPUTAN & TUJUAN YANG DIPILIH ═══
   String _pickupTitle = RideBookingStore.instance.pickupTitle;
@@ -39,6 +43,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _servicePageController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -538,76 +543,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
             const SizedBox(height: 12),
 
-            // ── Big Navy Service Banner (as seen in Figma) ──
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: GestureDetector(
-                onTap: () {
-                  if (_selectedDestination != null) {
-                    _navigateToSelectRide();
-                  } else {
-                    _openRealtimeDestinationPicker();
-                  }
+            // ── Swipeable Service Banner: KuyGo Motor ↔ KuyGo Mobil ──
+            SizedBox(
+              height: 152,
+              child: PageView(
+                controller: _servicePageController,
+                onPageChanged: (index) {
+                  setState(() => _serviceSlideIndex = index);
                 },
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryDark,
-                    borderRadius: BorderRadius.circular(18),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primaryDark.withValues(alpha: 0.2),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
+                children: [
+                  _buildServiceBannerCard(
+                    title: 'KuyGo Motor',
+                    subtitle: 'Perjalanan cepat, aman & hemat setiap saat',
+                    badge: 'Populer',
+                    icon: Icons.two_wheeler_rounded,
+                    gradientColors: const [
+                      AppColors.primaryDark,
+                      Color(0xFF163B6B),
                     ],
                   ),
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        right: -10,
-                        bottom: -10,
-                        child: Icon(
-                          Icons.two_wheeler_rounded,
-                          size: 90,
-                          color: AppColors.white.withValues(alpha: 0.08),
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.white.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(Icons.two_wheeler_rounded, color: AppColors.white, size: 28),
-                          ),
-                          const SizedBox(height: 14),
-                          const Text(
-                            'KuyGo Motor',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Perjalanan cepat, aman & hemat setiap saat',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.white.withValues(alpha: 0.75),
-                            ),
-                          ),
-                        ],
-                      ),
+                  _buildServiceBannerCard(
+                    title: 'KuyGo Mobil',
+                    subtitle: 'Nyaman untuk 1–6 penumpang & perjalanan jauh',
+                    badge: 'Ber-AC',
+                    icon: Icons.directions_car_rounded,
+                    gradientColors: const [
+                      Color(0xFF0E4D92),
+                      Color(0xFF1D4ED8),
                     ],
                   ),
-                ),
+                ],
               ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(2, (index) {
+                final active = _serviceSlideIndex == index;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: active ? 20 : 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: active ? AppColors.primaryDark : AppColors.grey300,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                );
+              }),
             ),
 
             const SizedBox(height: 12),
@@ -907,6 +890,119 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               label: 'Profil',
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildServiceBannerCard({
+    required String title,
+    required String subtitle,
+    required String badge,
+    required IconData icon,
+    required List<Color> gradientColors,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: GestureDetector(
+        onTap: () {
+          if (_selectedDestination != null) {
+            _navigateToSelectRide();
+          } else {
+            _openRealtimeDestinationPicker();
+          }
+        },
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: gradientColors,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: gradientColors.first.withValues(alpha: 0.24),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                right: -8,
+                bottom: -10,
+                child: Icon(
+                  icon,
+                  size: 92,
+                  color: AppColors.white.withValues(alpha: 0.10),
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: AppColors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(icon, color: AppColors.white, size: 26),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.white.withValues(alpha: 0.20),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          badge,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.white.withValues(alpha: 0.80),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

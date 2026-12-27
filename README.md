@@ -26,7 +26,8 @@ Backend Laravel + MySQL sudah di-host di Railway: **https://kuygo-backend-produc
 ```
 KuyGo_Passenger_App/
 ├── kuygo_backend/          # Laravel 10: REST API (/api) + Admin Dashboard (/admin)
-└── kuygo_passenger_app/    # Flutter: flavor passenger (lib/main.dart) & driver (lib/main_driver.dart)
+├── kuygo_passenger_app/    # Flutter khusus Passenger (com.kuygo.kuygo_passenger)
+└── kuygo_driver_app/       # Flutter khusus Driver (com.kuygo.kuygo_driver)
 ```
 
 ## Menjalankan Backend
@@ -57,33 +58,43 @@ php artisan serve --host=127.0.0.1 --port=8000
 Kebutuhan: Flutter SDK (Dart >= 3.13), Chrome atau Android.
 
 ```bash
+# Aplikasi Passenger
 cd kuygo_passenger_app
 flutter pub get
+flutter run
 
-# Android Emulator (default API sudah mengarah ke 10.0.2.2:8000 -> backend di PC)
-flutter run --flavor passenger -t lib/main.dart
-flutter run --flavor driver -t lib/main_driver.dart
+# Aplikasi Driver (terminal lain)
+cd kuygo_driver_app
+flutter pub get
+flutter run
 ```
 
 Build APK release:
 
 ```bash
-flutter build apk --release --flavor passenger -t lib/main.dart
-flutter build apk --release --flavor driver -t lib/main_driver.dart
-# Hasil: build/app/outputs/flutter-apk/app-passenger-release.apk & app-driver-release.apk
+cd kuygo_passenger_app
+flutter build apk --release
+# Hasil: kuygo_passenger_app/build/app/outputs/flutter-apk/app-release.apk
+
+cd ../kuygo_driver_app
+flutter build apk --release
+# Hasil: kuygo_driver_app/build/app/outputs/flutter-apk/app-release.apk
 ```
 
 HP fisik (satu Wi-Fi dengan PC): jalankan backend dengan `--host=0.0.0.0`, lalu:
 
 ```bash
-flutter run --flavor passenger -t lib/main.dart \
+flutter run \
   --dart-define=API_BASE_URL=http://<IP-LAN-PC>:8000/api \
   --dart-define=API_KEY=kuygo-dev-token-2026
 ```
 
 ## Konfigurasi Firebase
 
-- `google-services.json` untuk package `com.kuygo.kuygo_passenger` dan `com.kuygo.kuygo_driver` sudah disertakan di `android/app/src/<flavor>/`, jadi build langsung terhubung ke project `kuy-go-project`.
+- Masing-masing folder aplikasi sudah langsung terhubung ke project Firebase `kuy-go-project`:
+  - `kuygo_passenger_app/android/app/google-services.json` (`com.kuygo.kuygo_passenger`)
+  - `kuygo_driver_app/android/app/google-services.json` (`com.kuygo.kuygo_driver`)
+  - Masing-masing folder juga memiliki `lib/firebase_options.dart`, `firebase.json`, `.firebaserc`, `firestore.rules`, dan `storage.rules`.
 - Aturan Firestore ada di `kuygo_passenger_app/firestore.rules` (sudah di-deploy): chat dapat dibaca/ditulis semua user yang login.
 - Firebase Storage tidak dipakai (butuh paket Blaze); foto dokumen driver diunggah ke backend Laravel.
 - Google Sign-In di laptop lain: daftarkan SHA-1 debug keystore laptop tersebut di Firebase Console → Project settings → Android app → Add fingerprint.
