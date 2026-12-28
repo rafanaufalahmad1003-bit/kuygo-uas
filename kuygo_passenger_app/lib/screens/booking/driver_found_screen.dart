@@ -1,11 +1,94 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/firebase_service.dart';
 import '../../core/services/ride_booking_store.dart';
 import '../../core/widgets/curved_navy_header.dart';
 import '../../core/widgets/custom_button.dart';
+
+class _DriverLiveRatingRow extends StatelessWidget {
+  final String? driverUid;
+  const _DriverLiveRatingRow({required this.driverUid});
+
+  @override
+  Widget build(BuildContext context) {
+    final fb = FirebaseService.instance;
+    if (!fb.isInitialized ||
+        fb.firestore == null ||
+        driverUid == null ||
+        driverUid!.isEmpty) {
+      return const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.star_rounded, color: Colors.amber, size: 18),
+          SizedBox(width: 4),
+          Text(
+            'Baru',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+          ),
+          SizedBox(width: 4),
+          Text(
+            '(belum ada ulasan)',
+            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+          ),
+        ],
+      );
+    }
+
+    return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      future: fb.firestore!
+          .collection('ratings')
+          .where('driverUid', isEqualTo: driverUid)
+          .get(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? const [];
+        if (docs.isEmpty) {
+          return const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.star_rounded, color: Colors.amber, size: 18),
+              SizedBox(width: 4),
+              Text(
+                'Baru',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+              ),
+              SizedBox(width: 4),
+              Text(
+                '(belum ada ulasan)',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          );
+        }
+        var total = 0.0;
+        for (final doc in docs) {
+          final r = doc.data()['rating'];
+          if (r is num) total += r.toDouble();
+        }
+        final avg = (total / docs.length).toStringAsFixed(1);
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.star_rounded, color: Colors.amber, size: 18),
+            const SizedBox(width: 4),
+            Text(
+              avg,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '(${docs.length} ulasan)',
+              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 class DriverFoundScreen extends StatelessWidget {
   const DriverFoundScreen({super.key});
@@ -77,22 +160,7 @@ class DriverFoundScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 4),
-                            const Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.star_rounded, color: Colors.amber, size: 18),
-                                SizedBox(width: 4),
-                                Text(
-                                  '4.8',
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                                ),
-                                SizedBox(width: 4),
-                                Text(
-                                  '(1.2k ulasan)',
-                                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                                ),
-                              ],
-                            ),
+                            _DriverLiveRatingRow(driverUid: booking.driverUid),
                             const SizedBox(height: 4),
                             Text(
                               '${booking.vehicleInfo} • ${booking.plateNumber}',

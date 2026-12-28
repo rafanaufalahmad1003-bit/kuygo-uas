@@ -676,6 +676,24 @@ class FirebaseService {
     }
   }
 
+  /// Broadcast koordinat GPS driver secara real-time ke dokumen order Firestore.
+  Future<void> updateOrderLocation({
+    required String orderDocId,
+    required double lat,
+    required double lng,
+  }) async {
+    if (!_isInitialized || orderDocId.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance.collection('orders').doc(orderDocId).update({
+        'driverLat': lat,
+        'driverLng': lng,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal update lokasi driver: $e');
+    }
+  }
+
   // ── Cloud Firestore: Pembayaran & Rating ──
 
   Future<void> recordPayment({
@@ -702,24 +720,29 @@ class FirebaseService {
     }
   }
 
-  Future<void> submitRating({
+  Future<bool> submitRating({
     required int rating,
     required String comment,
     String driverName = 'Ahmad Rizky',
+    String? driverUid,
     String? orderId,
   }) async {
-    if (!_isInitialized) return;
+    if (!_isInitialized) return false;
     try {
       await FirebaseFirestore.instance.collection('ratings').add({
         'orderId': orderId,
         'passengerUid': currentUid,
+        'passengerName': (currentUser?.displayName ?? currentUser?.email ?? 'Penumpang').trim(),
+        if (driverUid != null && driverUid.isNotEmpty) 'driverUid': driverUid,
         'driverName': driverName,
         'rating': rating,
         'comment': comment.trim(),
         'createdAt': FieldValue.serverTimestamp(),
       });
+      return true;
     } catch (e) {
       debugPrint('[KuyGo Firebase] Gagal simpan rating: $e');
+      return false;
     }
   }
 

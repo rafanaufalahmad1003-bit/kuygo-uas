@@ -39,6 +39,8 @@ class DriverProfile {
   String vehiclePhotoName;
   String stnkPhotoName;
   String simPhotoName;
+  String? photoBase64;
+  String? photoUrl;
 
   DriverProfile({
     this.name = 'Bradpitt Sigma',
@@ -57,7 +59,21 @@ class DriverProfile {
     this.vehiclePhotoName = 'foto_honda_vario_150.jpg',
     this.stnkPhotoName = 'foto_stnk_bl4567ky.jpg',
     this.simPhotoName = 'foto_sim_c_driver.jpg',
+    this.photoBase64,
+    this.photoUrl,
   });
+
+  ImageProvider? get avatarImage {
+    if (photoBase64 != null && photoBase64!.isNotEmpty) {
+      try {
+        return MemoryImage(base64Decode(photoBase64!));
+      } catch (_) {}
+    }
+    if (photoUrl != null && photoUrl!.isNotEmpty) {
+      return NetworkImage(photoUrl!);
+    }
+    return null;
+  }
 
   String get birthDateFormatted => '$birthDay $birthMonth $birthYear';
   bool get isMotor => vehicleCategory == 'Motor';
@@ -271,13 +287,17 @@ class Field extends StatelessWidget {
 class Avatar extends StatelessWidget {
   final String name;
   final double r;
-  const Avatar(this.name, {super.key, this.r = 26});
+  final ImageProvider? image;
+  const Avatar(this.name, {super.key, this.r = 26, this.image});
   @override
   Widget build(BuildContext c) => CircleAvatar(
       radius: r,
       backgroundColor: const Color(0xFFC5D5E8),
-      child: Text(name.isEmpty ? '?' : name[0].toUpperCase(),
-          style: TextStyle(color: navy, fontWeight: FontWeight.w700, fontSize: r * .8)));
+      backgroundImage: image,
+      child: image != null
+          ? null
+          : Text(name.isEmpty ? '?' : name[0].toUpperCase(),
+              style: TextStyle(color: navy, fontWeight: FontWeight.w700, fontSize: r * .8)));
 }
 
 class Kv extends StatelessWidget {
@@ -562,6 +582,7 @@ Future<void> _loadDriverProfileFromFirestore(String? uid) async {
     }
     if (authEmail.isNotEmpty) driverProfile.email = authEmail;
     if (authPhone.isNotEmpty) driverProfile.phone = authPhone;
+    if ((user.photoURL ?? '').isNotEmpty) driverProfile.photoUrl = user.photoURL;
   }
 
   final data = await FirebaseService.instance.getDriverProfile(uid);
@@ -572,6 +593,12 @@ Future<void> _loadDriverProfileFromFirestore(String? uid) async {
 
   if ((data['name'] ?? '').toString().trim().isNotEmpty) {
     driverProfile.name = data['name'].toString().trim();
+  }
+  if ((data['photoBase64'] ?? '').toString().isNotEmpty) {
+    driverProfile.photoBase64 = data['photoBase64'].toString();
+  }
+  if ((data['photoUrl'] ?? '').toString().isNotEmpty) {
+    driverProfile.photoUrl = data['photoUrl'].toString();
   }
   if ((data['email'] ?? '').toString().trim().isNotEmpty) {
     driverProfile.email = data['email'].toString().trim();
@@ -2075,6 +2102,9 @@ class _HomePageState extends State<HomePage> {
   LatLng? _driverCoords;
   int _orderCount = 0;
   int _totalEarnings = 0;
+  double _avgRating = 5.0;
+  int _ratingCount = 0;
+  String? _latestComment;
 
   @override
   void initState() {
@@ -2095,10 +2125,30 @@ class _HomePageState extends State<HomePage> {
       for (final doc in snap.docs) {
         sum += _parseRupiah((doc.data()['totalAmount'] ?? '0').toString());
       }
+
+      // Ambil rating asli dari penumpang untuk driver ini
+      final ratingSnap = await fb.firestore!
+          .collection('ratings')
+          .where('driverUid', isEqualTo: uid)
+          .get();
+      var ratingTotal = 0.0;
+      String? comment;
+      for (final doc in ratingSnap.docs) {
+        final d = doc.data();
+        final r = d['rating'];
+        if (r is num) ratingTotal += r.toDouble();
+        final c = (d['comment'] ?? '').toString().trim();
+        if (c.isNotEmpty) comment = c;
+      }
+
       if (!mounted) return;
       setState(() {
         _orderCount = snap.docs.length;
         _totalEarnings = sum;
+        _ratingCount = ratingSnap.docs.length;
+        _avgRating =
+            ratingSnap.docs.isEmpty ? 5.0 : ratingTotal / ratingSnap.docs.length;
+        _latestComment = comment;
       });
     } catch (_) {
       // Abaikan jika offline.
@@ -2418,51 +2468,321 @@ class _HomePageState extends State<HomePage> {
           ]),
         ),
         Expanded(
-            child: ListView(padding: const EdgeInsets.all(16), children: [
-          Box(Column(children: [
-            Row(children: [
-              CircleAvatar(radius: 30, backgroundColor: navy, child: const Icon(Icons.person, color: Colors.white, size: 34)),
-              const SizedBox(width: 16),
-              const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('KuyGo', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: navy)),
-                Text('Siap antar, kapan saja!', style: TextStyle(color: accent, fontWeight: FontWeight.w500)),
-              ]),
-            ]),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              decoration: BoxDecoration(border: Border.all(color: line), borderRadius: BorderRadius.circular(16)),
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                Stat('Order tercatat', '$_orderCount'),
-                const SizedBox(height: 40, child: VerticalDivider()),
-                Stat('Total pendapatan', rp(_totalEarnings)),
-              ]),
+          child: RefreshIndicator(
+            onRefresh: _loadHomeStats,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                // ── Mini Peta Live GPS Driver ──
+                Container(
+                  height: 150,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: line),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    children: [
+                      FlutterMap(
+                        options: MapOptions(
+                          initialCenter: _driverCoords ??
+                              const LatLng(5.1801, 97.1424),
+                          initialZoom: 14.5,
+                          interactionOptions: const InteractionOptions(
+                            flags: InteractiveFlag.none,
+                          ),
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.kuygo.kuygo_driver',
+                          ),
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: _driverCoords ??
+                                    const LatLng(5.1801, 97.1424),
+                                width: 38,
+                                height: 38,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: online ? const Color(0xFF2EB872) : navy,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: Colors.white, width: 3),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.25),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.navigation_rounded,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Positioned(
+                        left: 10,
+                        top: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.94),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                online
+                                    ? Icons.gps_fixed_rounded
+                                    : Icons.gps_off_rounded,
+                                size: 14,
+                                color: online
+                                    ? const Color(0xFF2EB872)
+                                    : grey,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                online ? 'GPS Aktif • Siap Jemput' : 'GPS Standby',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: deep,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // ── Kartu Kendaraan & Rating Live ──
+                Box(
+                  Column(
+                    children: [
+                      Row(
+                        children: [
+                          Avatar(
+                            driverProfile.name,
+                            r: 26,
+                            image: driverProfile.avatarImage,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  driverProfile.vehicleBrand,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: deep,
+                                  ),
+                                ),
+                                Text(
+                                  '${driverProfile.vehicleCategory} • ${driverProfile.plateNumber}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: grey,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF8E1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.star_rounded,
+                                    color: Colors.amber, size: 18),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _avgRating.toStringAsFixed(1),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: deep,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_ratingCount > 0) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: bg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            _latestComment != null
+                                ? 'Ulasan terbaru ($_ratingCount total): "$_latestComment"'
+                                : 'Total $_ratingCount ulasan dari penumpang',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: deep,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: line),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            Stat('Order tercatat', '$_orderCount'),
+                            const SizedBox(height: 40, child: VerticalDivider()),
+                            Stat('Total pendapatan', rp(_totalEarnings)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      // ── Target Harian Progress Bar ──
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Target harian (10 order)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: deep,
+                                ),
+                              ),
+                              Text(
+                                '${_orderCount.clamp(0, 10)}/10',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: (_orderCount / 10).clamp(0.0, 1.0),
+                              minHeight: 7,
+                              backgroundColor: line,
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                  Color(0xFF2EB872)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // ── Mode Toggle Online / Offline ──
+                Row(children: [
+                  _mode('Online', 'Terima order', online, Icons.person_add_alt_1, () => _set(true)),
+                  const SizedBox(width: 14),
+                  _mode('Offline', 'Tidak terima order', !online, Icons.person_off, () => _set(false)),
+                ]),
+                const SizedBox(height: 14),
+
+                if (!online)
+                  Box(
+                    Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.1),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.power_settings_new_rounded,
+                            size: 38,
+                            color: accent,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Anda sedang Offline',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: deep,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Aktifkan mode Online agar pesanan penumpang langsung masuk secara real-time.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: grey, fontSize: 12),
+                        ),
+                        const SizedBox(height: 14),
+                        Btn('Aktifkan Online Sekarang', () => _set(true)),
+                      ],
+                    ),
+                  )
+                else ...[
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Menu cepat',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: deep, fontSize: 16),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    _quick(Icons.history, 'Riwayat\norder', () => widget.onTab(1)),
+                    const SizedBox(width: 10),
+                    _quick(Icons.account_balance_wallet, 'Pendapatan', () => go(c, const EarningsPage())),
+                    const SizedBox(width: 10),
+                    _quick(Icons.person, 'Profil', () => widget.onTab(3)),
+                  ]),
+                  _buildIncomingOrders(),
+                ],
+              ],
             ),
-            const SizedBox(height: 16),
-            Row(children: [
-              _mode('Online', 'Terima order', online, Icons.person_add_alt_1, () => _set(true)),
-              const SizedBox(width: 14),
-              _mode('Offline', 'Tidak terima order', !online, Icons.person_off, () => _set(false)),
-            ]),
-            const SizedBox(height: 20),
-            if (!online)
-              const Icon(Icons.weekend_rounded, size: 130, color: Color(0xFF3A6FC4))
-            else ...[
-              const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Menu cepat', style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16))),
-              const SizedBox(height: 10),
-              Row(children: [
-                _quick(Icons.history, 'Riwayat\norder', () => widget.onTab(1)),
-                const SizedBox(width: 10),
-                _quick(Icons.account_balance_wallet, 'Pendapatan', () => go(c, const EarningsPage())),
-                const SizedBox(width: 10),
-                _quick(Icons.person, 'Profil', () => widget.onTab(3)),
-              ]),
-              _buildIncomingOrders(),
-            ],
-          ])),
-        ])),
+          ),
+        ),
       ]);
 }
 
@@ -2489,12 +2809,12 @@ class SearchOrderPage extends StatelessWidget {
                     child: const Text('3.1 km', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)))),
           ])),
           Sheet([
-            RouteInfo(kOrder.pickup, kOrder.dest, pickLabel: 'Lokasi: Anda'),
+            RouteInfo(activeOrder.pickup, activeOrder.dest, pickLabel: 'Lokasi: Anda'),
             const SizedBox(height: 16),
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              _s('Jarak', '${kOrder.km} km'),
-              _s('Tarif', rp(kOrder.fare)),
-              _s('Durasi', '${kOrder.minutes} menit'),
+              _s('Jarak', '${activeOrder.km} km'),
+              _s('Tarif', rp(activeOrder.fare)),
+              _s('Durasi', '${activeOrder.minutes} menit'),
             ]),
             const SizedBox(height: 16),
             const Text('Informasi Penumpang', style: TextStyle(fontWeight: FontWeight.w700, color: deep)),
@@ -2583,8 +2903,37 @@ class TripPage extends StatefulWidget {
 
 class _TripPageState extends State<TripPage> {
   int stage = 0;
+  Timer? _gpsTimer;
   static const titles = ['Menuju lokasi jemput', 'Perjalanan sedang berlangsung', 'Tiba di Tujuan'];
   static const btns = ['Penumpang sudah naik', 'Sampai di tujuan', 'Selesai'];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_broadcastDriverLocation());
+    _gpsTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_broadcastDriverLocation()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _gpsTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _broadcastDriverLocation() async {
+    final docId = activeOrderDocId;
+    if (docId == null || docId.isEmpty) return;
+    final res = await LocationService.requestCurrentLocation();
+    if (!mounted || !res.isSuccess || res.coords == null) return;
+    await FirebaseService.instance.updateOrderLocation(
+      orderDocId: docId,
+      lat: res.coords!.latitude,
+      lng: res.coords!.longitude,
+    );
+  }
 
   Widget _dot(int i) => CircleAvatar(radius: 7, backgroundColor: i <= stage ? accent : const Color(0xFF7A8499));
   Widget _ln(int i) => Expanded(child: Container(height: 2, color: i < stage ? accent : line));
@@ -3079,7 +3428,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         passengerName: widget.name,
         vehicleInfo: driverProfile.vehicleBrand,
         plateNumber: driverProfile.plateNumber,
-        route: '${kOrder.pickup} ➔ ${kOrder.dest}',
+        route: '${activeOrder.pickup} ➔ ${activeOrder.dest}',
       );
     }
     final fb = FirebaseService.instance;
@@ -3710,7 +4059,11 @@ class _ProfilePageState extends State<ProfilePage> {
             child: ListView(padding: const EdgeInsets.all(16), children: [
           // ── Kartu Ringkasan Utama ──
           Box(Column(children: [
-            Avatar(driverProfile.name, r: 44),
+            Avatar(
+              driverProfile.name,
+              r: 44,
+              image: driverProfile.avatarImage,
+            ),
             const SizedBox(height: 10),
             Text(driverProfile.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: deep)),
             const SizedBox(height: 2),
@@ -3901,6 +4254,104 @@ class _EditProfilePageState extends State<EditProfilePage> {
     _vehiclePhotoName = driverProfile.vehiclePhotoName;
     _stnkPhotoName = driverProfile.stnkPhotoName;
     _simPhotoName = driverProfile.simPhotoName;
+    _profilePhotoBase64 = driverProfile.photoBase64;
+  }
+
+  String? _profilePhotoBase64;
+  bool _removeProfilePhoto = false;
+
+  Future<void> _pickProfilePhoto(ImageSource source) async {
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 70,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _profilePhotoBase64 = base64Encode(bytes);
+        _removeProfilePhoto = false;
+      });
+      toast(context, 'Foto dipilih! Tekan Simpan untuk menyimpan ke Firebase.');
+    } catch (e) {
+      if (!mounted) return;
+      toast(context, 'Gagal membuka foto: $e');
+    }
+  }
+
+  void _showProfilePhotoModal() {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Ganti Foto Profil Driver',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: deep),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F0FE),
+                child: Icon(Icons.camera_alt_rounded, color: navy),
+              ),
+              title: const Text('Ambil dari Kamera'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickProfilePhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F0FE),
+                child: Icon(Icons.photo_library_rounded, color: accent),
+              ),
+              title: const Text('Pilih dari Galeri'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickProfilePhoto(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFFFEBEB),
+                child: Icon(Icons.delete_outline_rounded, color: red),
+              ),
+              title: const Text('Hapus Foto Profil', style: TextStyle(color: red)),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() {
+                  _profilePhotoBase64 = null;
+                  _removeProfilePhoto = true;
+                });
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  ImageProvider? _editingAvatarImage() {
+    if (_profilePhotoBase64 != null && _profilePhotoBase64!.isNotEmpty) {
+      try {
+        return MemoryImage(base64Decode(_profilePhotoBase64!));
+      } catch (_) {}
+    }
+    if (!_removeProfilePhoto &&
+        driverProfile.photoUrl != null &&
+        driverProfile.photoUrl!.isNotEmpty) {
+      return NetworkImage(driverProfile.photoUrl!);
+    }
+    return null;
   }
 
   @override
@@ -3944,7 +4395,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
       ..simNumber = _simCtrl.text.trim()
       ..vehiclePhotoName = _vehiclePhotoName
       ..stnkPhotoName = _stnkPhotoName
-      ..simPhotoName = _simPhotoName;
+      ..simPhotoName = _simPhotoName
+      ..photoBase64 = _removeProfilePhoto ? null : _profilePhotoBase64;
+    if (_removeProfilePhoto) driverProfile.photoUrl = null;
 
     final uid = FirebaseService.instance.currentUid;
     final docUrls = await _uploadDriverDocs(
@@ -3978,6 +4431,8 @@ class _EditProfilePageState extends State<EditProfilePage> {
       vehiclePhotoName: driverProfile.vehiclePhotoName,
       stnkPhotoName: driverProfile.stnkPhotoName,
       simPhotoName: driverProfile.simPhotoName,
+      photoBase64: _profilePhotoBase64,
+      removePhoto: _removeProfilePhoto,
     );
 
     await ApiService.instance.syncDriver(
@@ -4016,9 +4471,30 @@ class _EditProfilePageState extends State<EditProfilePage> {
               child: ListView(padding: const EdgeInsets.all(16), children: [
                 Center(
                   child: Column(children: [
-                    Avatar(_nameCtrl.text.isEmpty ? driverProfile.name : _nameCtrl.text, r: 44),
+                    GestureDetector(
+                      onTap: _showProfilePhotoModal,
+                      child: Stack(
+                        alignment: Alignment.bottomRight,
+                        children: [
+                          Avatar(
+                            _nameCtrl.text.isEmpty ? driverProfile.name : _nameCtrl.text,
+                            r: 46,
+                            image: _editingAvatarImage(),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: navy,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                            child: const Icon(Icons.camera_alt_rounded, size: 15, color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
                     TextButton(
-                      onPressed: () => toast(c, 'Foto profil terhubung ke akun driver'),
+                      onPressed: _showProfilePhotoModal,
                       child: const Text('Ubah foto profil'),
                     ),
                   ]),

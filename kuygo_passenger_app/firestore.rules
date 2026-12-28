@@ -66,8 +66,7 @@ service cloud.firestore {
     }
 
     match /ratings/{ratingId} {
-      allow read: if isSignedIn()
-        && resource.data.get('passengerUid', '') == request.auth.uid;
+      allow read: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.get('passengerUid', '') == request.auth.uid;
     }

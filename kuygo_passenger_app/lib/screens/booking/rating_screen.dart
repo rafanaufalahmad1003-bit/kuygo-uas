@@ -23,18 +23,29 @@ class _RatingScreenState extends State<RatingScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  bool _submitting = false;
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
     final booking = RideBookingStore.instance;
-    FirebaseService.instance.submitRating(
+    final ok = await FirebaseService.instance.submitRating(
       rating: _rating,
       comment: _commentController.text,
       driverName: booking.driverName,
+      driverUid: booking.driverUid,
       orderId: booking.orderCode,
     );
+    if (!mounted) return;
+    setState(() => _submitting = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Terima kasih atas penilaian Anda!'),
-        backgroundColor: AppColors.success,
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Terima kasih! Penilaian berhasil dikirim ke driver.'
+              : 'Penilaian disimpan (mode lokal).',
+        ),
+        backgroundColor: ok ? AppColors.success : AppColors.primaryDark,
       ),
     );
     Navigator.pushNamedAndRemoveUntil(context, AppConstants.homeRoute, (route) => false);

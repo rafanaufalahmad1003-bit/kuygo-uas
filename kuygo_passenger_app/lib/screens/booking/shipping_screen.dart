@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
+import '../../core/services/firebase_service.dart';
 import '../../core/services/payment_store.dart';
 import '../../core/services/ride_booking_store.dart';
 import '../../core/theme/app_theme.dart';
@@ -31,6 +32,10 @@ class _ShippingScreenState extends State<ShippingScreen> {
       TextEditingController(text: '1');
 
   String _courier = 'jne';
+  double? _originLat;
+  double? _originLng;
+  double? _destLat;
+  double? _destLng;
   List<Map<String, dynamic>> _rates = [];
   int? _selectedRate;
   bool _loadingRates = false;
@@ -136,6 +141,23 @@ class _ShippingScreenState extends State<ShippingScreen> {
       ..setShipmentRoute(origin: origin, destination: destination)
       ..setRideSelection(rideTitle: 'KuyGo Kirim - $label', price: price);
 
+    if (_originLat != null && _originLng != null) {
+      booking.setPickup(
+        title: origin,
+        address: origin,
+        latitude: _originLat,
+        longitude: _originLng,
+      );
+    }
+    if (_destLat != null && _destLng != null) {
+      booking.setDestination(
+        title: destination,
+        address: destination,
+        latitude: _destLat,
+        longitude: _destLng,
+      );
+    }
+
     final res = await ApiService.instance.createOrder(
       pickup: origin,
       destination: destination,
@@ -150,10 +172,30 @@ class _ShippingScreenState extends State<ShippingScreen> {
     if (res.success) {
       booking.orderId = (res.data?['id'] as num?)?.toInt();
       booking.orderCode = res.data?['order_code'] as String?;
-      setState(() => _ordering = false);
+    }
+
+    // Sinkronkan order KuyGo Kirim ke Firestore agar langsung muncul di HP Driver.
+    booking.firestoreOrderId = await FirebaseService.instance.createOrder(
+      pickupTitle: origin,
+      pickupAddress: origin,
+      pickupLat: booking.pickupCoords.latitude,
+      pickupLng: booking.pickupCoords.longitude,
+      destinationTitle: destination,
+      destinationAddress: destination,
+      destLat: booking.destinationCoords.latitude,
+      destLng: booking.destinationCoords.longitude,
+      rideType: booking.rideType,
+      fareText: price,
+      distanceKm: booking.distanceKm,
+      durationMinutes: booking.estimatedMinutes,
+      orderCode: booking.orderCode,
+    );
+
+    if (!mounted) return;
+    setState(() => _ordering = false);
+    if (res.success || booking.firestoreOrderId != null) {
       Navigator.pushNamed(context, AppConstants.searchingDriverRoute);
     } else {
-      setState(() => _ordering = false);
       _showMessage(res.errorMessage ?? 'Gagal membuat pesanan');
     }
   }
@@ -181,7 +223,18 @@ class _ShippingScreenState extends State<ShippingScreen> {
         ? '$name, $address'
         : name;
     if (display.isNotEmpty) {
-      setState(() => target.text = display);
+      final lat = result['latitude'];
+      final lng = result['longitude'];
+      setState(() {
+        target.text = display;
+        if (target == _originController && lat is num && lng is num) {
+          _originLat = lat.toDouble();
+          _originLng = lng.toDouble();
+        } else if (target == _destController && lat is num && lng is num) {
+          _destLat = lat.toDouble();
+          _destLng = lng.toDouble();
+        }
+      });
     }
   }
 
