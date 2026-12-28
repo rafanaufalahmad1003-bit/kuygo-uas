@@ -63,7 +63,8 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         statusBg = AppColors.errorLight;
       case 'accepted':
       case 'on_trip':
-        statusLabel = 'Berlangsung';
+      case 'arrived':
+        statusLabel = status == 'arrived' ? 'Sampai Tujuan' : 'Berlangsung';
         statusColor = AppColors.info;
         statusBg = AppColors.infoLight;
       default:

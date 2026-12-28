@@ -2104,14 +2104,60 @@ class _HomePageState extends State<HomePage> {
   LatLng? _driverCoords;
   int _orderCount = 0;
   int _totalEarnings = 0;
-  double _avgRating = 5.0;
+  double _avgRating = 0.0;
   int _ratingCount = 0;
   String? _latestComment;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ratingsSub;
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadHomeStats());
+    _listenDriverRatings();
+  }
+
+  @override
+  void dispose() {
+    _ratingsSub?.cancel();
+    super.dispose();
+  }
+
+  void _listenDriverRatings() {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) return;
+    _ratingsSub?.cancel();
+    _ratingsSub = fb.firestore!
+        .collection('ratings')
+        .where('driverUid', isEqualTo: uid)
+        .snapshots()
+        .listen((ratingSnap) {
+      if (!mounted) return;
+      final docs = ratingSnap.docs.toList()
+        ..sort((a, b) {
+          final ta = a.data()['createdAt'];
+          final tb = b.data()['createdAt'];
+          final da = ta is Timestamp ? ta.millisecondsSinceEpoch : 0;
+          final db = tb is Timestamp ? tb.millisecondsSinceEpoch : 0;
+          return db.compareTo(da);
+        });
+      var ratingTotal = 0.0;
+      String? newestComment;
+      for (final doc in docs) {
+        final d = doc.data();
+        final r = d['rating'];
+        if (r is num) ratingTotal += r.toDouble();
+        if (newestComment == null) {
+          final c = (d['comment'] ?? '').toString().trim();
+          if (c.isNotEmpty) newestComment = c;
+        }
+      }
+      setState(() {
+        _ratingCount = docs.length;
+        _avgRating = docs.isEmpty ? 0.0 : ratingTotal / docs.length;
+        _latestComment = newestComment;
+      });
+    }, onError: (_) {});
   }
 
   Future<void> _loadHomeStats() async {
@@ -2128,29 +2174,10 @@ class _HomePageState extends State<HomePage> {
         sum += _parseRupiah((doc.data()['totalAmount'] ?? '0').toString());
       }
 
-      // Ambil rating asli dari penumpang untuk driver ini
-      final ratingSnap = await fb.firestore!
-          .collection('ratings')
-          .where('driverUid', isEqualTo: uid)
-          .get();
-      var ratingTotal = 0.0;
-      String? comment;
-      for (final doc in ratingSnap.docs) {
-        final d = doc.data();
-        final r = d['rating'];
-        if (r is num) ratingTotal += r.toDouble();
-        final c = (d['comment'] ?? '').toString().trim();
-        if (c.isNotEmpty) comment = c;
-      }
-
       if (!mounted) return;
       setState(() {
         _orderCount = snap.docs.length;
         _totalEarnings = sum;
-        _ratingCount = ratingSnap.docs.length;
-        _avgRating =
-            ratingSnap.docs.isEmpty ? 5.0 : ratingTotal / ratingSnap.docs.length;
-        _latestComment = comment;
       });
     } catch (_) {
       // Abaikan jika offline.
@@ -2610,51 +2637,70 @@ class _HomePageState extends State<HomePage> {
                               ],
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF8E1),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.star_rounded,
-                                    color: Colors.amber, size: 18),
-                                const SizedBox(width: 4),
-                                Text(
-                                  _avgRating.toStringAsFixed(1),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: deep,
-                                    fontSize: 13,
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => _showDriverReviewsSheet(c),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF8E1),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.star_rounded,
+                                      color: Colors.amber, size: 18),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _ratingCount == 0
+                                        ? 'Baru'
+                                        : _avgRating.toStringAsFixed(1),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: deep,
+                                      fontSize: 13,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ],
                       ),
                       if (_ratingCount > 0) ...[
                         const SizedBox(height: 10),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: bg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            _latestComment != null
-                                ? 'Ulasan terbaru ($_ratingCount total): "$_latestComment"'
-                                : 'Total $_ratingCount ulasan dari penumpang',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: deep,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _showDriverReviewsSheet(c),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _latestComment != null
+                                        ? 'Ulasan terbaru ($_ratingCount total): "$_latestComment"'
+                                        : 'Total $_ratingCount ulasan dari penumpang',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: deep,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.chevron_right_rounded,
+                                    size: 18, color: grey),
+                              ],
                             ),
                           ),
                         ),
@@ -3070,13 +3116,16 @@ class _PaymentPageState extends State<PaymentPage> {
     setState(() => _saving = true);
     final selected = _current;
     final methodLabel = _remoteMethodName ?? selected.$2;
-    await FirebaseService.instance.recordPayment(
-      paymentMethodId: selected.$1,
-      paymentMethodName: methodLabel,
-      totalAmount: rp(activeOrder.fare),
-      orderId: _orderCode,
-      driverUid: FirebaseService.instance.currentUid,
-    );
+    // Jangan catat ulang jika Passenger sudah mencatat pembayaran ('paid') agar pendapatan tidak ganda.
+    if (_paymentStatus != 'paid') {
+      await FirebaseService.instance.recordPayment(
+        paymentMethodId: selected.$1,
+        paymentMethodName: methodLabel,
+        totalAmount: rp(activeOrder.fare),
+        orderId: _orderCode,
+        driverUid: FirebaseService.instance.currentUid,
+      );
+    }
     final docId = activeOrderDocId;
     if (docId != null) {
       unawaited(FirebaseService.instance.updateOrderStatus(docId, 'completed'));
@@ -3313,7 +3362,15 @@ class TripDetailPage extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Order #$orderCode', style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16)),
+                Expanded(
+                  child: Text(
+                    'Order #$orderCode',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
@@ -3876,7 +3933,11 @@ class _HistoryPageState extends State<HistoryPage> {
     if (t == 1) return _items.where((o) => o.$5 == 'completed').toList();
     if (t == 2) {
       return _items
-          .where((o) => o.$5 == 'accepted' || o.$5 == 'on_trip' || o.$5 == 'searching')
+          .where((o) =>
+              o.$5 == 'accepted' ||
+              o.$5 == 'on_trip' ||
+              o.$5 == 'arrived' ||
+              o.$5 == 'searching')
           .toList();
     }
     return _items.where((o) => o.$5 == 'cancelled').toList();
@@ -3890,6 +3951,7 @@ class _HistoryPageState extends State<HistoryPage> {
         return ('Dibatalkan', red);
       case 'accepted':
       case 'on_trip':
+      case 'arrived':
         return ('Diproses', accent);
       default:
         return ('Menunggu', grey);
@@ -4231,10 +4293,7 @@ class _ProfilePageState extends State<ProfilePage> {
             const SizedBox(height: 2),
             Text(driverProfile.bio, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: grey)),
             const SizedBox(height: 8),
-            const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(Icons.star, color: Color(0xFFF5C518), size: 20),
-              Text(' 4.8 (120 ulasan)', style: TextStyle(color: grey)),
-            ]),
+            _DriverProfileLiveRating(onTap: () => _showDriverReviewsSheet(c)),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -4783,4 +4842,278 @@ class _EditProfilePageState extends State<EditProfilePage> {
           ),
         ]),
       );
+}
+
+class _DriverProfileLiveRating extends StatelessWidget {
+  final VoidCallback onTap;
+  const _DriverProfileLiveRating({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null || uid.isEmpty) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.star_rounded, color: Color(0xFFF5C518), size: 20),
+            SizedBox(width: 4),
+            Text('Baru (belum ada ulasan)', style: TextStyle(color: grey)),
+          ]),
+        ),
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: fb.firestore!
+          .collection('ratings')
+          .where('driverUid', isEqualTo: uid)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? const [];
+        var total = 0.0;
+        for (final doc in docs) {
+          final r = doc.data()['rating'];
+          if (r is num) total += r.toDouble();
+        }
+        final label = docs.isEmpty
+            ? 'Baru (belum ada ulasan)'
+            : '${(total / docs.length).toStringAsFixed(1)} (${docs.length} ulasan)';
+        return InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.star_rounded, color: Color(0xFFF5C518), size: 20),
+              const SizedBox(width: 4),
+              Text(label, style: const TextStyle(color: deep, fontWeight: FontWeight.w600)),
+              const SizedBox(width: 2),
+              const Icon(Icons.chevron_right_rounded, size: 16, color: grey),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+void _showDriverReviewsSheet(BuildContext context) {
+  final fb = FirebaseService.instance;
+  final uid = fb.currentUid;
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.6,
+      minChildSize: 0.4,
+      maxChildSize: 0.9,
+      builder: (_, scrollCtrl) {
+        if (!fb.isInitialized || fb.firestore == null || uid == null || uid.isEmpty) {
+          return const Center(child: Text('Belum terhubung ke Firebase.'));
+        }
+        return Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: line,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
+              child: Row(
+                children: [
+                  Icon(Icons.star_rounded, color: Color(0xFFF5C518), size: 24),
+                  SizedBox(width: 8),
+                  Text(
+                    'Rating & Ulasan Penumpang',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: deep),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: fb.firestore!
+                    .collection('ratings')
+                    .where('driverUid', isEqualTo: uid)
+                    .snapshots(),
+                builder: (_, snap) {
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final docs = (snap.data?.docs ?? const []).toList()
+                    ..sort((a, b) {
+                      final ta = a.data()['createdAt'];
+                      final tb = b.data()['createdAt'];
+                      final da = ta is Timestamp ? ta.millisecondsSinceEpoch : 0;
+                      final db = tb is Timestamp ? tb.millisecondsSinceEpoch : 0;
+                      return db.compareTo(da);
+                    });
+                  if (docs.isEmpty) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'Belum ada ulasan dari penumpang.',
+                          style: TextStyle(color: grey),
+                        ),
+                      ),
+                    );
+                  }
+                  var sum = 0.0;
+                  for (final doc in docs) {
+                    final r = doc.data()['rating'];
+                    if (r is num) sum += r.toDouble();
+                  }
+                  final avg = (sum / docs.length).toStringAsFixed(1);
+                  return ListView.builder(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.all(16),
+                    itemCount: docs.length + 1,
+                    itemBuilder: (_, i) {
+                      if (i == 0) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                avg,
+                                style: const TextStyle(
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w800,
+                                  color: deep,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: List.generate(
+                                        5,
+                                        (s) => Icon(
+                                          s < (sum / docs.length).round()
+                                              ? Icons.star_rounded
+                                              : Icons.star_outline_rounded,
+                                          size: 18,
+                                          color: const Color(0xFFF5C518),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Dari ${docs.length} ulasan penumpang',
+                                      style: const TextStyle(fontSize: 12, color: grey),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      final d = docs[i - 1].data();
+                      final stars = (d['rating'] is num) ? (d['rating'] as num).toInt() : 5;
+                      final passenger = (d['passengerName'] ?? 'Penumpang').toString();
+                      final comment = (d['comment'] ?? '').toString().trim();
+                      final orderId = (d['orderId'] ?? '').toString().trim();
+                      final ts = d['createdAt'];
+                      final dateStr = ts is Timestamp
+                          ? '${ts.toDate().day.toString().padLeft(2, '0')}/${ts.toDate().month.toString().padLeft(2, '0')}/${ts.toDate().year}'
+                          : '';
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: bg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: line),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    passenger,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: deep,
+                                    ),
+                                  ),
+                                ),
+                                if (dateStr.isNotEmpty)
+                                  Text(
+                                    dateStr,
+                                    style: const TextStyle(fontSize: 11, color: grey),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                ...List.generate(
+                                  5,
+                                  (s) => Icon(
+                                    s < stars ? Icons.star_rounded : Icons.star_outline_rounded,
+                                    size: 16,
+                                    color: const Color(0xFFF5C518),
+                                  ),
+                                ),
+                                if (orderId.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '#$orderId',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11, color: grey),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (comment.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                comment,
+                                style: const TextStyle(fontSize: 13, color: deep),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

@@ -56,6 +56,23 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           setState(() => _currentStep = 1);
         } else if (status == 'arrived' && _currentStep != 2) {
           setState(() => _currentStep = 2);
+        } else if (status == 'cancelled' && !_completedNavigated) {
+          _completedNavigated = true;
+          final orderId = booking.orderId;
+          if (orderId != null) {
+            unawaited(ApiService.instance.updateOrderStatus(orderId, 'cancelled'));
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Pesanan telah dibatalkan.'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+          Navigator.pushNamedAndRemoveUntil(
+            context,
+            AppConstants.homeRoute,
+            (route) => false,
+          );
         } else if (status == 'completed' && !_completedNavigated) {
           _completedNavigated = true;
           setState(() => _currentStep = 2);
@@ -130,20 +147,26 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                     ),
                   ),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Dalam Perjalanan',
-                          style: TextStyle(
+                          _currentStep == 0
+                              ? 'Driver Menuju Jemput'
+                              : _currentStep == 1
+                                  ? 'Dalam Perjalanan'
+                                  : 'Sampai di Tujuan',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                             color: AppColors.white,
                           ),
                         ),
-                        SizedBox(height: 3),
+                        const SizedBox(height: 3),
                       ],
                     ),
                   ),

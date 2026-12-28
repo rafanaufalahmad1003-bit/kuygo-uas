@@ -40,11 +40,11 @@ class _DriverLiveRatingRow extends StatelessWidget {
       );
     }
 
-    return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      future: fb.firestore!
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: fb.firestore!
           .collection('ratings')
           .where('driverUid', isEqualTo: driverUid)
-          .get(),
+          .snapshots(),
       builder: (context, snapshot) {
         final docs = snapshot.data?.docs ?? const [];
         if (docs.isEmpty) {
