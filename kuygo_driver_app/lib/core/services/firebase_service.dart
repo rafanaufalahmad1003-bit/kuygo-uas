@@ -643,6 +643,28 @@ class FirebaseService {
     }
   }
 
+  /// Update status pembayaran pada dokumen order Firestore agar Driver & Passenger sinkron real-time.
+  Future<void> updateOrderPaymentStatus({
+    required String orderDocId,
+    required String paymentStatus,
+    String? paymentMethodId,
+    String? paymentMethodName,
+  }) async {
+    if (!_isInitialized || orderDocId.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance.collection('orders').doc(orderDocId).update({
+        'paymentStatus': paymentStatus,
+        if (paymentMethodId != null && paymentMethodId.isNotEmpty)
+          'paymentMethodId': paymentMethodId,
+        if (paymentMethodName != null && paymentMethodName.isNotEmpty)
+          'paymentMethodName': paymentMethodName,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('[KuyGo Firebase] Gagal update status pembayaran order: $e');
+    }
+  }
+
   /// Broadcast koordinat GPS driver secara real-time ke dokumen order Firestore.
   Future<void> updateOrderLocation({
     required String orderDocId,

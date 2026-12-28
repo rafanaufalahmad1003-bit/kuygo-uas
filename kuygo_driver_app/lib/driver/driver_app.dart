@@ -2895,7 +2895,8 @@ class StartTripPage extends StatelessWidget {
             Btn('Mulai perjalanan', () {
               final docId = activeOrderDocId;
               if (docId != null) {
-                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'on_trip'));
+                // Status awal TripPage adalah stage 0 ('accepted' = menuju lokasi jemput)
+                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'accepted'));
               }
               go(c, const TripPage());
             }),
@@ -2976,9 +2977,21 @@ class _TripPageState extends State<TripPage> {
           RouteInfo(activeOrder.pickup, activeOrder.dest, pickLabel: 'Lokasi jemput'),
           const SizedBox(height: 16),
           Btn(btns[stage], () {
-            if (stage < 2) {
-              setState(() => stage++);
+            final docId = activeOrderDocId;
+            if (stage == 0) {
+              setState(() => stage = 1);
+              if (docId != null) {
+                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'on_trip'));
+              }
+            } else if (stage == 1) {
+              setState(() => stage = 2);
+              if (docId != null) {
+                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'arrived'));
+              }
             } else {
+              if (docId != null) {
+                unawaited(FirebaseService.instance.updateOrderStatus(docId, 'completed'));
+              }
               go(c, const PaymentPage());
             }
           }),
@@ -3002,11 +3015,52 @@ class _PaymentPageState extends State<PaymentPage> {
   ];
 
   String _selectedId = 'gopay';
+  String _paymentStatus = 'pending'; // pending | pending_cash | paid
+  String? _remoteMethodName;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _paymentSub;
   late final String _orderCode =
       (activeOrderCode != null && activeOrderCode!.isNotEmpty)
           ? activeOrderCode!
           : 'KYG-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final docId = activeOrderDocId;
+    if (FirebaseService.instance.isInitialized && docId != null && docId.isNotEmpty) {
+      _paymentSub = FirebaseFirestore.instance
+          .collection('orders')
+          .doc(docId)
+          .snapshots()
+          .listen((snap) {
+        final data = snap.data();
+        if (data == null || !mounted) return;
+        final status = (data['paymentStatus'] as String?) ?? 'pending';
+        final methodId = data['paymentMethodId'] as String?;
+        final methodName = data['paymentMethodName'] as String?;
+        setState(() {
+          _paymentStatus = status;
+          if (methodName != null && methodName.isNotEmpty) {
+            _remoteMethodName = methodName;
+          }
+          if (methodId == 'tunai' || methodId == 'cash') {
+            _selectedId = 'cash';
+          } else if (methodId == 'gopay') {
+            _selectedId = 'gopay';
+          } else if (methodId != null && methodId.isNotEmpty) {
+            _selectedId = 'midtrans';
+          }
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _paymentSub?.cancel();
+    super.dispose();
+  }
 
   (String, String, String, Color, IconData) get _current =>
       _methods.firstWhere((m) => m.$1 == _selectedId, orElse: () => _methods.first);
@@ -3015,9 +3069,10 @@ class _PaymentPageState extends State<PaymentPage> {
     if (_saving) return;
     setState(() => _saving = true);
     final selected = _current;
+    final methodLabel = _remoteMethodName ?? selected.$2;
     await FirebaseService.instance.recordPayment(
       paymentMethodId: selected.$1,
-      paymentMethodName: selected.$2,
+      paymentMethodName: methodLabel,
       totalAmount: rp(activeOrder.fare),
       orderId: _orderCode,
       driverUid: FirebaseService.instance.currentUid,
@@ -3025,6 +3080,12 @@ class _PaymentPageState extends State<PaymentPage> {
     final docId = activeOrderDocId;
     if (docId != null) {
       unawaited(FirebaseService.instance.updateOrderStatus(docId, 'completed'));
+      unawaited(FirebaseService.instance.updateOrderPaymentStatus(
+        orderDocId: docId,
+        paymentStatus: 'paid',
+        paymentMethodId: selected.$1,
+        paymentMethodName: methodLabel,
+      ));
     }
     if (!mounted) return;
     setState(() => _saving = false);
@@ -3033,7 +3094,7 @@ class _PaymentPageState extends State<PaymentPage> {
       MaterialPageRoute(
         builder: (_) => SummaryPage(
           orderCode: _orderCode,
-          paymentMethod: selected.$2,
+          paymentMethod: methodLabel,
         ),
       ),
     );
@@ -3042,6 +3103,25 @@ class _PaymentPageState extends State<PaymentPage> {
   @override
   Widget build(BuildContext c) {
     final selected = _current;
+    final isPaid = _paymentStatus == 'paid';
+    final isPendingCash = _paymentStatus == 'pending_cash';
+    final badgeBg = isPaid
+        ? const Color(0xFFE6F7EE)
+        : isPendingCash
+            ? const Color(0xFFEFF5FF)
+            : const Color(0xFFFFF4E5);
+    final badgeFg = isPaid
+        ? const Color(0xFF2EB872)
+        : isPendingCash
+            ? accent
+            : const Color(0xFFE67E22);
+    final badgeText = isPaid
+        ? 'Lunas'
+        : isPendingCash
+            ? 'Bayar Tunai'
+            : 'Menunggu Pembayaran';
+    final methodDisplay = _remoteMethodName ?? selected.$2;
+
     return Scaffold(
       body: Column(children: [
         const Header('Pembayaran'),
@@ -3051,16 +3131,26 @@ class _PaymentPageState extends State<PaymentPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('ID: #$_orderCode', style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 13)),
+                  Expanded(
+                    child: Text(
+                      'ID: #$_orderCode',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF4E5),
+                      color: badgeBg,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Text(
-                      'Menunggu Pembayaran',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFE67E22)),
+                    child: Text(
+                      badgeText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badgeFg),
                     ),
                   ),
                 ],
@@ -3070,7 +3160,7 @@ class _PaymentPageState extends State<PaymentPage> {
               const Text('Detail Tarif', style: TextStyle(fontWeight: FontWeight.w700, color: deep)),
               Kv('Tarif perjalanan', rp(activeOrder.fare)),
               const Kv('Biaya layanan', 'Rp 0'),
-              Kv('Metode', selected.$2),
+              Kv('Metode', methodDisplay),
               const Divider(),
               Kv('Total', rp(activeOrder.fare), big: true),
             ])),
@@ -3084,7 +3174,10 @@ class _PaymentPageState extends State<PaymentPage> {
                   padding: const EdgeInsets.only(bottom: 10),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
-                    onTap: () => setState(() => _selectedId = m.$1),
+                    onTap: () => setState(() {
+                      _selectedId = m.$1;
+                      _remoteMethodName = null;
+                    }),
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -3120,10 +3213,12 @@ class _PaymentPageState extends State<PaymentPage> {
               Row(children: [
                 const CircleAvatar(backgroundColor: Color(0xFFC5D5E8), child: Icon(Icons.person, color: navy)),
                 const SizedBox(width: 12),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Penerima', style: TextStyle(color: grey, fontSize: 12)),
-                  Text(driverName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                ]),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Penerima', style: TextStyle(color: grey, fontSize: 12)),
+                    Text(driverName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ]),
+                ),
               ]),
             ])),
             const SizedBox(height: 24),

@@ -318,8 +318,10 @@ class _ShippingScreenState extends State<ShippingScreen> {
                       icon: Icons.location_on_rounded,
                       iconColor: AppColors.error,
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: 8,
+                      runSpacing: 0,
                       children: [
                         TextButton.icon(
                           onPressed: () => _pickCourierDropOff(

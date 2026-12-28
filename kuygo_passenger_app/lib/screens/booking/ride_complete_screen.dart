@@ -81,10 +81,15 @@ class RideCompleteScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'ID: #${booking.orderCode ?? 'KYG-984712'}',
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                        Expanded(
+                          child: Text(
+                            'ID: #${booking.orderCode ?? 'KYG-984712'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           decoration: BoxDecoration(
@@ -93,6 +98,8 @@ class RideCompleteScreen extends StatelessWidget {
                           ),
                           child: const Text(
                             'Menunggu Pembayaran',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.warning),
                           ),
                         ),
@@ -104,25 +111,29 @@ class RideCompleteScreen extends StatelessWidget {
                     const SizedBox(height: 14),
 
                     // Driver info
-                    const Row(
+                    Row(
                       children: [
-                        CircleAvatar(
+                        const CircleAvatar(
                           radius: 20,
                           backgroundColor: AppColors.primaryBlue,
                           child: Icon(Icons.person, color: AppColors.white, size: 22),
                         ),
-                        SizedBox(width: 12),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Ahmad Rizky (KuyRide)',
-                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                                '${booking.driverName} (${booking.rideType})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                               ),
                               Text(
-                                'Honda Vario 150 • BL 4567 KY',
-                                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                                '${booking.vehicleInfo} • ${booking.plateNumber}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                               ),
                             ],
                           ),
@@ -169,10 +180,15 @@ class RideCompleteScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Total Pembayaran',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                        const Expanded(
+                          child: Text(
+                            'Total Pembayaran',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           booking.fareText,
                           style: const TextStyle(
@@ -269,14 +285,19 @@ class RideCompleteScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: isDiscount ? AppColors.success : AppColors.textSecondary,
-            fontWeight: isDiscount ? FontWeight.w600 : FontWeight.w400,
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              color: isDiscount ? AppColors.success : AppColors.textSecondary,
+              fontWeight: isDiscount ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ),
+        const SizedBox(width: 8),
         Text(
           value,
           style: TextStyle(

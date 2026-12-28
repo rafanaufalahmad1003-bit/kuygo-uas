@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
@@ -19,7 +21,7 @@ class RideTrackingScreen extends StatefulWidget {
 }
 
 class _RideTrackingScreenState extends State<RideTrackingScreen> {
-  int _currentStep = 1; // 0: Menjemput, 1: Dalam Perjalanan, 2: Tiba
+  int _currentStep = 0; // 0: Dijemput (accepted), 1: Perjalanan (on_trip), 2: Sampai (arrived/completed)
   List<LatLng> _routePoints = const [];
   LatLng? _liveDriverPoint;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _orderSub;
@@ -29,10 +31,6 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
   void initState() {
     super.initState();
     final booking = RideBookingStore.instance;
-    final orderId = booking.orderId;
-    if (orderId != null) {
-      unawaited(ApiService.instance.updateOrderStatus(orderId, 'on_trip'));
-    }
     _routePoints = [booking.pickupCoords, booking.destinationCoords];
     unawaited(_loadOsrmRoute(booking.pickupCoords, booking.destinationCoords));
 
@@ -56,9 +54,15 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           setState(() => _currentStep = 0);
         } else if (status == 'on_trip' && _currentStep != 1) {
           setState(() => _currentStep = 1);
+        } else if (status == 'arrived' && _currentStep != 2) {
+          setState(() => _currentStep = 2);
         } else if (status == 'completed' && !_completedNavigated) {
           _completedNavigated = true;
           setState(() => _currentStep = 2);
+          final orderId = booking.orderId;
+          if (orderId != null) {
+            unawaited(ApiService.instance.updateOrderStatus(orderId, 'completed'));
+          }
           Navigator.pushReplacementNamed(
             context,
             AppConstants.rideCompleteRoute,
@@ -221,25 +225,39 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                         child: const Icon(Icons.person_rounded, color: AppColors.white, size: 28),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Ahmad Rizky',
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                              RideBookingStore.instance.driverName,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                             ),
-                            SizedBox(height: 2),
+                            const SizedBox(height: 2),
                             Text(
-                              'Honda Vario 150 • BL 4567 KY',
-                              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              '${RideBookingStore.instance.vehicleInfo} • ${RideBookingStore.instance.plateNumber}',
+                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                             ),
                           ],
                         ),
                       ),
                       IconButton(
                         onPressed: () {
-                          Navigator.pushNamed(context, AppConstants.chatRoute);
+                          final booking = RideBookingStore.instance;
+                          final sessionId = booking.firestoreOrderId != null
+                              ? 'order_${booking.firestoreOrderId}'
+                              : null;
+                          Navigator.pushNamed(
+                            context,
+                            AppConstants.chatRoute,
+                            arguments: {
+                              'driverName': booking.driverName,
+                              'vehicleInfo': booking.vehicleInfo,
+                              'plateNumber': booking.plateNumber,
+                              'sessionId': sessionId,
+                              'routeLabel': booking.routeLabel,
+                            },
+                          );
                         },
                         tooltip: 'Chat Driver',
                         icon: const Icon(Icons.chat_bubble_rounded, color: AppColors.accentBlue),
@@ -280,11 +298,18 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                   CustomButton(
                     text: 'Selesaikan Perjalanan',
                     onPressed: () {
-                      final orderId = RideBookingStore.instance.orderId;
+                      final booking = RideBookingStore.instance;
+                      final orderId = booking.orderId;
                       if (orderId != null) {
                         unawaited(ApiService.instance
                             .updateOrderStatus(orderId, 'completed'));
                       }
+                      final docId = booking.firestoreOrderId;
+                      if (docId != null) {
+                        unawaited(FirebaseService.instance
+                            .updateOrderStatus(docId, 'completed'));
+                      }
+                      _completedNavigated = true;
                       Navigator.pushReplacementNamed(
                           context, AppConstants.rideCompleteRoute);
                     },
@@ -485,65 +510,107 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
     );
   }
 
+  String _toWaNumber(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('0')) return '62${digits.substring(1)}';
+    if (digits.startsWith('62')) return digits;
+    return digits;
+  }
+
+  Future<void> _launchPhone(BuildContext context, String phone) async {
+    final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    final uri = Uri(scheme: 'tel', path: cleaned);
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka aplikasi Telepon.')),
+      );
+    }
+  }
+
+  Future<void> _launchWhatsApp(BuildContext context, String phone) async {
+    final wa = _toWaNumber(phone);
+    final uri = Uri.parse('https://wa.me/$wa');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka WhatsApp.')),
+      );
+    }
+  }
+
   void _showCallModal(BuildContext context) {
+    final booking = RideBookingStore.instance;
+    final phone = booking.driverPhone;
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        width: double.infinity,
-        height: MediaQuery.of(context).size.height * 0.7,
-        decoration: const BoxDecoration(
-          color: AppColors.primaryDark,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Panggilan Suara', style: TextStyle(color: AppColors.white, fontSize: 16)),
-            const SizedBox(height: 24),
-            Container(
-              width: 90,
-              height: 90,
-              decoration: const BoxDecoration(color: AppColors.primaryBlue, shape: BoxShape.circle),
-              child: const Icon(Icons.person, color: AppColors.white, size: 54),
-            ),
-            const SizedBox(height: 16),
             const Text(
-              'Ahmad Rizky',
-              style: TextStyle(color: AppColors.white, fontSize: 20, fontWeight: FontWeight.w700),
+              'Hubungi Driver',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
             ),
             const SizedBox(height: 4),
-            const Text(
-              'Honda Vario 150 • BL 4567 KY',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
+            Text(
+              '${booking.driverName} • $phone',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(20),
+            const SizedBox(height: 18),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE3F2FD),
+                child: Icon(Icons.phone_rounded, color: AppColors.primaryDark),
               ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.mic, color: AppColors.accentBlue, size: 16),
-                  SizedBox(width: 8),
-                  Text('Tersambung (00:23)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                ],
-              ),
+              title: const Text('Telepon Biasa', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Buka aplikasi Telepon HP'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _launchPhone(context, phone);
+              },
             ),
-            const SizedBox(height: 48),
-            GestureDetector(
-              onTap: () => Navigator.pop(ctx),
-              child: Container(
-                width: 60,
-                height: 60,
-                decoration: const BoxDecoration(color: AppColors.error, shape: BoxShape.circle),
-                child: const Icon(Icons.call_end_rounded, color: AppColors.white, size: 28),
+            const Divider(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F5E9),
+                child: Icon(Icons.chat_rounded, color: Color(0xFF16A34A)),
               ),
+              title: const Text('Hubungi via WhatsApp', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Chat atau telepon suara lewat WhatsApp'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _launchWhatsApp(context, phone);
+              },
+            ),
+            const Divider(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFF3F4F6),
+                child: Icon(Icons.copy_rounded, color: AppColors.textPrimary),
+              ),
+              title: const Text('Salin Nomor HP', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(phone),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: phone));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Nomor driver disalin: $phone')),
+                );
+              },
             ),
           ],
         ),
@@ -559,11 +626,17 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           children: [
             Icon(Icons.warning_amber_rounded, color: AppColors.error),
             SizedBox(width: 8),
-            Text('Bantuan Darurat SOS'),
+            Expanded(
+              child: Text(
+                'Bantuan Darurat SOS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         content: const Text(
-          'Panggilan darurat akan menghubungi kontak darurat Anda dan pusat bantuan kepolisian terdekat.',
+          'Panggilan darurat akan membuka aplikasi Telepon ke nomor darurat 112.',
         ),
         actions: [
           TextButton(
@@ -571,9 +644,12 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
             child: const Text('Batal'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _launchPhone(context, '112');
+            },
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
-            child: const Text('Panggil Bantuan'),
+            child: const Text('Panggil 112'),
           ),
         ],
       ),

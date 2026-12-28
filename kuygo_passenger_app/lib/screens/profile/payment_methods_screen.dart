@@ -204,6 +204,15 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       orderId: booking.orderCode,
       driverUid: booking.driverUid,
     );
+    final docId = booking.firestoreOrderId;
+    if (docId != null && docId.isNotEmpty) {
+      FirebaseService.instance.updateOrderPaymentStatus(
+        orderDocId: docId,
+        paymentStatus: chosen.id == 'tunai' ? 'pending_cash' : 'paid',
+        paymentMethodId: chosen.id,
+        paymentMethodName: chosen.name,
+      );
+    }
     Navigator.pushNamedAndRemoveUntil(
       context,
       AppConstants.paymentSuccessRoute,

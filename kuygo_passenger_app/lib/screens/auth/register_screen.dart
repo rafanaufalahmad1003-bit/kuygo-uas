@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/services/api_service.dart';
 import '../../core/services/firebase_service.dart';
 
@@ -8,8 +7,8 @@ import '../../core/services/firebase_service.dart';
 ///
 /// 4-step registration flow:
 ///   Step 1 — Personal info (nama, email, telepon)
-///   Step 2 — Password setup (password + konfirmasi)
-///   Step 3 — OTP verification (6-digit code)
+///   Step 2 — Password setup (password + konfirmasi) & buat akun Firebase
+///   Step 3 — Verifikasi Email asli via Firebase Auth (link ke inbox)
 ///   Step 4 — Success confirmation
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -42,12 +41,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
 
-  // Step 3 OTP controllers — one per digit
-  final List<TextEditingController> _otpControllers =
-      List.generate(6, (_) => TextEditingController());
-  final List<FocusNode> _otpFocusNodes =
-      List.generate(6, (_) => FocusNode());
+  // Step 3 state — Firebase email verification
   bool _isSubmitting = false;
+  bool _verificationEmailSent = false;
+  bool _checkingVerification = false;
+  bool _resendingEmail = false;
 
   @override
   void dispose() {
@@ -57,12 +55,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
-    for (final c in _otpControllers) {
-      c.dispose();
-    }
-    for (final f in _otpFocusNodes) {
-      f.dispose();
-    }
     super.dispose();
   }
 
@@ -95,7 +87,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _goToNextStep();
   }
 
-  void _validateAndNextFromStep2() {
+  Future<void> _validateAndNextFromStep2() async {
     final password = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
@@ -116,16 +108,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _showError('Konfirmasi password tidak cocok.');
       return;
     }
-    _goToNextStep();
+    await _registerAndSendVerificationEmail();
   }
 
-  Future<void> _completeRegistration() async {
+  Future<void> _registerAndSendVerificationEmail() async {
     if (_isSubmitting) return;
-    final otpCode = _otpControllers.map((c) => c.text.trim()).join();
-    if (otpCode.length < 6) {
-      _showError('Masukkan 6 digit kode verifikasi.');
-      return;
-    }
     setState(() => _isSubmitting = true);
 
     final res = await FirebaseService.instance.registerPassenger(
@@ -136,17 +123,89 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
 
     if (!mounted) return;
-    setState(() => _isSubmitting = false);
-
-    if (res.success) {
-      unawaited(ApiService.instance.ensurePassenger(
-        name: _nameController.text.trim(),
-        email: _emailController.text.trim(),
-        phone: _phoneController.text.trim(),
-      ));
-      _goToNextStep();
-    } else {
+    if (!res.success) {
+      setState(() => _isSubmitting = false);
       _showError(res.errorMessage ?? 'Pendaftaran gagal');
+      return;
+    }
+
+    unawaited(ApiService.instance.ensurePassenger(
+      name: _nameController.text.trim(),
+      email: _emailController.text.trim(),
+      phone: _phoneController.text.trim(),
+    ));
+
+    var sent = false;
+    final user = FirebaseService.instance.currentUser;
+    if (user != null) {
+      try {
+        await user.sendEmailVerification();
+        sent = true;
+      } catch (e) {
+        debugPrint('[KuyGo Auth] Gagal kirim email verifikasi: $e');
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isSubmitting = false;
+      _verificationEmailSent = sent;
+    });
+    _goToNextStep();
+  }
+
+  Future<void> _checkEmailVerified() async {
+    if (_checkingVerification) return;
+    final user = FirebaseService.instance.currentUser;
+    if (user == null) {
+      _goToNextStep();
+      return;
+    }
+
+    setState(() => _checkingVerification = true);
+    try {
+      await user.reload();
+      final refreshed = FirebaseService.instance.currentUser;
+      if (!mounted) return;
+      if (refreshed?.emailVerified == true) {
+        _goToNextStep();
+      } else {
+        _showError(
+          'Email belum terverifikasi. Cek inbox/spam Anda lalu klik link verifikasi dari Firebase.',
+        );
+      }
+    } catch (e) {
+      if (mounted) _showError('Gagal memeriksa status verifikasi: $e');
+    } finally {
+      if (mounted) setState(() => _checkingVerification = false);
+    }
+  }
+
+  Future<void> _resendVerificationEmail() async {
+    if (_resendingEmail) return;
+    final user = FirebaseService.instance.currentUser;
+    if (user == null) {
+      _showError('Akun belum tersedia. Silakan coba lagi.');
+      return;
+    }
+
+    setState(() => _resendingEmail = true);
+    try {
+      await user.sendEmailVerification();
+      if (!mounted) return;
+      setState(() => _verificationEmailSent = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Link verifikasi baru telah dikirim ke ${_emailController.text.trim()}',
+          ),
+          backgroundColor: _successGreen,
+        ),
+      );
+    } catch (e) {
+      if (mounted) _showError('Gagal mengirim ulang email: $e');
+    } finally {
+      if (mounted) setState(() => _resendingEmail = false);
     }
   }
 
@@ -549,8 +608,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 36),
 
           _buildPrimaryButton(
-            label: 'Selanjutnya',
-            onPressed: _validateAndNextFromStep2,
+            label: _isSubmitting ? 'Mendaftarkan...' : 'Daftar & Kirim Verifikasi',
+            onPressed: _isSubmitting ? () {} : _validateAndNextFromStep2,
           ),
 
           const SizedBox(height: 20),
@@ -561,9 +620,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // ── Step 3: OTP Verification ──
+  // ── Step 3: Real Firebase Email Verification ──
 
   Widget _buildStep3OTP() {
+    final email = _emailController.text.trim();
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Column(
@@ -571,17 +631,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
         children: [
           const SizedBox(height: 16),
 
-          // OTP icon
           Container(
-            width: 72,
-            height: 72,
+            width: 80,
+            height: 80,
             decoration: BoxDecoration(
               color: const Color(0xFFF0F7FF),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(22),
             ),
             child: const Icon(
               Icons.mark_email_read_outlined,
-              size: 36,
+              size: 40,
               color: _navyBlue,
             ),
           ),
@@ -589,112 +648,101 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 24),
 
           const Text(
-            'Verifikasi OTP',
+            'Verifikasi Email Anda',
             style: TextStyle(
               color: _navyBlue,
               fontSize: 22,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 8),
-          const Text(
-            'Masukkan kode 6 digit yang telah dikirim\nke email/nomor telepon Anda',
+          const SizedBox(height: 10),
+          Text(
+            _verificationEmailSent
+                ? 'Link verifikasi resmi dari Firebase telah dikirim ke:\n$email'
+                : 'Akun Anda berhasil dibuat!\nSilakan kirim ulang link verifikasi ke:\n$email',
             textAlign: TextAlign.center,
-            style: TextStyle(color: _greyText, fontSize: 14, height: 1.5),
-          ),
-
-          const SizedBox(height: 32),
-
-          // OTP input boxes
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(6, (index) {
-              return Container(
-                width: 48,
-                height: 56,
-                margin: EdgeInsets.only(
-                  left: index == 0 ? 0 : 6,
-                  right: index == 5 ? 0 : 6,
-                ),
-                child: TextField(
-                  controller: _otpControllers[index],
-                  focusNode: _otpFocusNodes[index],
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  maxLength: 1,
-                  style: const TextStyle(
-                    color: _navyBlue,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    counterText: '',
-                    filled: true,
-                    fillColor: _inputFill,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: _inputBorder),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: _inputBorder),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide:
-                          const BorderSide(color: _navyBlue, width: 1.5),
-                    ),
-                  ),
-                  onChanged: (value) {
-                    // Auto-advance to next box on digit entry
-                    if (value.isNotEmpty && index < 5) {
-                      _otpFocusNodes[index + 1].requestFocus();
-                    }
-                    // Go back on delete
-                    if (value.isEmpty && index > 0) {
-                      _otpFocusNodes[index - 1].requestFocus();
-                    }
-                  },
-                ),
-              );
-            }),
+            style: const TextStyle(color: _greyText, fontSize: 14, height: 1.5),
           ),
 
           const SizedBox(height: 24),
 
-          // Resend OTP
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                'Tidak menerima kode? ',
-                style: TextStyle(color: _greyText, fontSize: 13),
-              ),
-              GestureDetector(
-                onTap: () {
-                  _showError(
-                    'Mode demo UAS: masukkan 6 digit angka apa saja untuk menyelesaikan verifikasi.',
-                  );
-                },
-                child: const Text(
-                  'Kirim Ulang',
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0F7FF),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFD6E6FA)),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Langkah Verifikasi:',
                   style: TextStyle(
                     color: _navyBlue,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-            ],
+                SizedBox(height: 6),
+                Text(
+                  '1. Buka inbox email Anda (cek folder Spam/Promosi jika belum ada).\n'
+                  '2. Klik link verifikasi dari KuyGo / Firebase.\n'
+                  '3. Kembali ke aplikasi dan tekan tombol di bawah.',
+                  style: TextStyle(
+                    color: _greyText,
+                    fontSize: 12.5,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
           ),
 
-          const SizedBox(height: 36),
+          const SizedBox(height: 28),
 
           _buildPrimaryButton(
-            label: _isSubmitting ? 'Memproses...' : 'Verifikasi',
-            onPressed: _isSubmitting ? () {} : _completeRegistration,
+            label: _checkingVerification
+                ? 'Memeriksa...'
+                : 'Saya Sudah Verifikasi Email',
+            onPressed: _checkingVerification ? () {} : _checkEmailVerified,
+          ),
+
+          const SizedBox(height: 14),
+
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: OutlinedButton.icon(
+              onPressed: _resendingEmail ? null : _resendVerificationEmail,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _navyBlue,
+                side: const BorderSide(color: _inputBorder),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(
+                _resendingEmail ? 'Mengirim...' : 'Kirim Ulang Link Verifikasi',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          TextButton(
+            onPressed: _goToNextStep,
+            child: const Text(
+              'Lewati & Verifikasi Nanti',
+              style: TextStyle(
+                color: _greyText,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
 
           const SizedBox(height: 24),
@@ -750,12 +798,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 40),
 
           _buildPrimaryButton(
-            label: 'Masuk Sekarang',
+            label: 'Mulai Gunakan KuyGo',
             onPressed: () {
-              // Navigate to login and clear the stack
+              final nextRoute = FirebaseService.instance.currentUser != null
+                  ? '/home'
+                  : '/login';
               Navigator.pushNamedAndRemoveUntil(
                 context,
-                '/login',
+                nextRoute,
                 (route) => false,
               );
             },
