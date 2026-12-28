@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/api_service.dart';
@@ -321,47 +323,105 @@ class DriverFoundScreen extends StatelessWidget {
     );
   }
 
+  String _toWaNumber(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('0')) return '62${digits.substring(1)}';
+    if (digits.startsWith('62')) return digits;
+    return digits;
+  }
+
+  Future<void> _launchPhone(BuildContext context, String phone) async {
+    final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    final uri = Uri(scheme: 'tel', path: cleaned);
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka aplikasi Telepon.')),
+      );
+    }
+  }
+
+  Future<void> _launchWhatsApp(BuildContext context, String phone) async {
+    final wa = _toWaNumber(phone);
+    final uri = Uri.parse('https://wa.me/$wa');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tidak dapat membuka WhatsApp.')),
+      );
+    }
+  }
+
   void _showCallModal(BuildContext context) {
+    final booking = RideBookingStore.instance;
+    final phone = booking.driverPhone;
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        width: double.infinity,
-        height: MediaQuery.of(context).size.height * 0.7,
-        decoration: const BoxDecoration(
-          color: AppColors.primaryDark,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Panggilan Suara', style: TextStyle(color: AppColors.white, fontSize: 16)),
-            const SizedBox(height: 24),
-            Container(
-              width: 90,
-              height: 90,
-              decoration: const BoxDecoration(color: AppColors.primaryBlue, shape: BoxShape.circle),
-              child: const Icon(Icons.person, color: AppColors.white, size: 54),
-            ),
-            const SizedBox(height: 16),
             const Text(
-              'Ahmad Rizky',
-              style: TextStyle(color: AppColors.white, fontSize: 20, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 6),
-            Text('Menghubungi...', style: TextStyle(color: AppColors.white.withValues(alpha: 0.7), fontSize: 13)),
-            const SizedBox(height: 48),
-            // End call button (red)
-            GestureDetector(
-              onTap: () => Navigator.pop(ctx),
-              child: Container(
-                width: 60,
-                height: 60,
-                decoration: const BoxDecoration(color: AppColors.error, shape: BoxShape.circle),
-                child: const Icon(Icons.call_end_rounded, color: AppColors.white, size: 28),
+              'Hubungi Driver',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
               ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${booking.driverName} • $phone',
+              style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 18),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE3F2FD),
+                child: Icon(Icons.phone_rounded, color: AppColors.primaryDark),
+              ),
+              title: const Text('Telepon Biasa', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Buka aplikasi Telepon HP'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _launchPhone(context, phone);
+              },
+            ),
+            const Divider(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE8F5E9),
+                child: Icon(Icons.chat_rounded, color: Color(0xFF16A34A)),
+              ),
+              title: const Text('Hubungi via WhatsApp', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Chat atau telepon suara lewat WhatsApp'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _launchWhatsApp(context, phone);
+              },
+            ),
+            const Divider(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFF3F4F6),
+                child: Icon(Icons.copy_rounded, color: AppColors.textPrimary),
+              ),
+              title: const Text('Salin Nomor HP', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(phone),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: phone));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Nomor driver disalin: $phone')),
+                );
+              },
             ),
           ],
         ),

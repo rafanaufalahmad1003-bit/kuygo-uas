@@ -27,6 +27,7 @@ class RideBookingStore {
   /// Data driver yang menerima order (diperbarui real-time dari Firestore).
   String? driverUid;
   String driverName = 'Ahmad Rizky';
+  String driverPhone = '081263038827';
   String vehicleInfo = 'Honda Vario 150';
   String plateNumber = 'BL 4567 KY';
 
@@ -38,6 +39,7 @@ class RideBookingStore {
     firestoreOrderId = null;
     driverUid = null;
     driverName = 'Ahmad Rizky';
+    driverPhone = '081263038827';
     vehicleInfo = 'Honda Vario 150';
     plateNumber = 'BL 4567 KY';
   }
@@ -45,11 +47,13 @@ class RideBookingStore {
   void setAssignedDriver({
     String? uid,
     String? name,
+    String? phone,
     String? vehicle,
     String? plate,
   }) {
     if (uid != null && uid.trim().isNotEmpty) driverUid = uid.trim();
     if (name != null && name.trim().isNotEmpty) driverName = name.trim();
+    if (phone != null && phone.trim().isNotEmpty) driverPhone = phone.trim();
     if (vehicle != null && vehicle.trim().isNotEmpty) {
       vehicleInfo = vehicle.trim();
     }

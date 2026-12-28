@@ -609,6 +609,7 @@ class FirebaseService {
     required String driverName,
     required String vehicleInfo,
     required String plateNumber,
+    String driverPhone = '',
   }) async {
     final uid = currentUid;
     if (!_isInitialized || uid == null || orderDocId.isEmpty) return false;
@@ -617,6 +618,7 @@ class FirebaseService {
         'status': 'accepted',
         'driverUid': uid,
         'driverName': driverName,
+        'driverPhone': driverPhone,
         'vehicleInfo': vehicleInfo,
         'plateNumber': plateNumber,
         'acceptedAt': FieldValue.serverTimestamp(),

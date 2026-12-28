@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart' hide Path;
+import 'package:url_launcher/url_launcher.dart';
 import '../core/services/api_service.dart';
 import '../core/services/chat_history_store.dart';
 import '../core/services/firebase_service.dart';
@@ -2274,6 +2276,7 @@ class _HomePageState extends State<HomePage> {
                       final ok = await FirebaseService.instance.acceptOrder(
                         orderDocId: doc.id,
                         driverName: driverProfile.name,
+                        driverPhone: driverProfile.phone,
                         vehicleInfo: driverProfile.vehicleBrand,
                         plateNumber: driverProfile.plateNumber,
                       );
@@ -2880,7 +2883,13 @@ class StartTripPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              Expanded(child: Btn('Telepon', () => go(c, CallPage(activeOrder.passenger)), outline: true)),
+              Expanded(
+                child: Btn(
+                  'Telepon',
+                  () => go(c, CallPage(activeOrder.passenger, phone: activeOrder.phone)),
+                  outline: true,
+                ),
+              ),
             ]),
             const SizedBox(height: 12),
             Btn('Mulai perjalanan', () {
@@ -3604,25 +3613,83 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
 class CallPage extends StatelessWidget {
   final String name;
-  const CallPage(this.name, {super.key});
+  final String phone;
+  const CallPage(this.name, {super.key, this.phone = ''});
+
+  String _toWaNumber(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('0')) return '62${digits.substring(1)}';
+    if (digits.startsWith('62')) return digits;
+    return digits;
+  }
+
+  Future<void> _dial(BuildContext c) async {
+    final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    if (cleaned.isEmpty) {
+      toast(c, 'Nomor HP penumpang belum tersedia.');
+      return;
+    }
+    final ok = await launchUrl(
+      Uri(scheme: 'tel', path: cleaned),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && c.mounted) toast(c, 'Tidak dapat membuka aplikasi Telepon.');
+  }
+
+  Future<void> _openWa(BuildContext c) async {
+    final wa = _toWaNumber(phone);
+    if (wa.isEmpty) {
+      toast(c, 'Nomor HP penumpang belum tersedia.');
+      return;
+    }
+    final ok = await launchUrl(
+      Uri.parse('https://wa.me/$wa'),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && c.mounted) toast(c, 'Tidak dapat membuka WhatsApp.');
+  }
+
   @override
   Widget build(BuildContext c) => Scaffold(
         backgroundColor: Colors.white,
         body: Column(children: [
-          Header('Panggilan', sub: name),
-          const Spacer(),
-          Avatar(name, r: 80),
-          const SizedBox(height: 16),
-          Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: deep)),
-          const SizedBox(height: 12),
-          const Text('Memanggil...', style: TextStyle(color: accent)),
-          const Spacer(),
-          GestureDetector(
-              onTap: () => Navigator.pop(c),
-              child: const CircleAvatar(radius: 36, backgroundColor: Color(0xFFD93434), child: Icon(Icons.call_end, color: Colors.white, size: 30))),
-          const SizedBox(height: 8),
-          const Text('Akhiri panggilan', style: TextStyle(color: grey)),
-          const SizedBox(height: 60),
+          Header('Hubungi Penumpang', sub: name),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Avatar(name, r: 58),
+                  const SizedBox(height: 16),
+                  Text(name,
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.w700, color: deep)),
+                  const SizedBox(height: 6),
+                  Text(
+                    phone.isEmpty ? 'Nomor HP belum diisi penumpang' : phone,
+                    style: const TextStyle(color: grey, fontSize: 15),
+                  ),
+                  const SizedBox(height: 32),
+                  Btn('Telepon Biasa', () => _dial(c)),
+                  const SizedBox(height: 12),
+                  Btn('Hubungi via WhatsApp', () => _openWa(c), outline: true),
+                  if (phone.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: phone));
+                        toast(c, 'Nomor penumpang disalin: $phone');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18, color: navy),
+                      label: const Text('Salin Nomor HP',
+                          style: TextStyle(color: navy, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ]),
       );
 }

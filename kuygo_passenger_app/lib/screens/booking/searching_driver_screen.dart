@@ -57,6 +57,7 @@ class _SearchingDriverScreenState extends State<SearchingDriverScreen> with Tick
           RideBookingStore.instance.setAssignedDriver(
             uid: data['driverUid']?.toString(),
             name: data['driverName']?.toString(),
+            phone: data['driverPhone']?.toString(),
             vehicle: data['vehicleInfo']?.toString(),
             plate: data['plateNumber']?.toString(),
           );
