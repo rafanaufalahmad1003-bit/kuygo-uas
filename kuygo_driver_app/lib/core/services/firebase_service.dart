@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -604,7 +605,18 @@ class FirebaseService {
         .snapshots();
   }
 
-  Future<bool> acceptOrder({
+  /// Pantau order aktif milik driver ini (aturan 1 driver = 1 penumpang).
+  Stream<QuerySnapshot<Map<String, dynamic>>>? watchDriverActiveOrders() {
+    final uid = currentUid;
+    if (!_isInitialized || uid == null || uid.isEmpty) return null;
+    return FirebaseFirestore.instance
+        .collection('orders')
+        .where('driverUid', isEqualTo: uid)
+        .where('status', whereIn: ['accepted', 'on_trip', 'arrived'])
+        .snapshots();
+  }
+
+  Future<({bool ok, String message})> acceptOrderChecked({
     required String orderDocId,
     required String driverName,
     required String vehicleInfo,
@@ -612,23 +624,90 @@ class FirebaseService {
     String driverPhone = '',
   }) async {
     final uid = currentUid;
-    if (!_isInitialized || uid == null || orderDocId.isEmpty) return false;
+    if (!_isInitialized || uid == null || orderDocId.isEmpty) {
+      return (ok: false, message: 'Firebase atau akun driver belum siap.');
+    }
     try {
-      await FirebaseFirestore.instance.collection('orders').doc(orderDocId).update({
-        'status': 'accepted',
-        'driverUid': uid,
-        'driverName': driverName,
-        'driverPhone': driverPhone,
-        'vehicleInfo': vehicleInfo,
-        'plateNumber': plateNumber,
-        'acceptedAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
+      // Aturan 1 driver = 1 penumpang: tolak bila masih ada order aktif lain.
+      final activeSnap = await FirebaseFirestore.instance
+          .collection('orders')
+          .where('driverUid', isEqualTo: uid)
+          .where('status', whereIn: ['accepted', 'on_trip', 'arrived'])
+          .limit(5)
+          .get();
+
+      for (final activeDoc in activeSnap.docs) {
+        if (activeDoc.id != orderDocId) {
+          final activePassenger =
+              (activeDoc.data()['passengerName'] ?? 'penumpang lain').toString();
+          return (
+            ok: false,
+            message:
+                'Tidak dapat menerima order karena Anda masih mengantar $activePassenger (maks. 1 driver 1 penumpang).',
+          );
+        }
+      }
+
+      final orderRef =
+          FirebaseFirestore.instance.collection('orders').doc(orderDocId);
+      final accepted = await FirebaseFirestore.instance
+          .runTransaction<({bool ok, String message})>((tx) async {
+        final snap = await tx.get(orderRef);
+        if (!snap.exists) {
+          return (ok: false, message: 'Order tidak ditemukan.');
+        }
+        final currentStatus = (snap.data()?['status'] ?? '').toString();
+        if (currentStatus != 'searching') {
+          return (
+            ok: false,
+            message: 'Order sudah diambil driver lain atau dibatalkan.',
+          );
+        }
+        tx.update(orderRef, {
+          'status': 'accepted',
+          'driverUid': uid,
+          'driverName': driverName,
+          'driverPhone': driverPhone,
+          'vehicleInfo': vehicleInfo,
+          'plateNumber': plateNumber,
+          'acceptedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return (ok: true, message: 'Order berhasil diterima.');
       });
-      return true;
+
+      if (accepted.ok) {
+        unawaited(
+          FirebaseFirestore.instance.collection('drivers').doc(uid).set({
+            'role': 'driver',
+            'isBusy': true,
+            'activeOrderId': orderDocId,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true)),
+        );
+      }
+      return accepted;
     } catch (e) {
       debugPrint('[KuyGo Firebase] Gagal terima order: $e');
-      return false;
+      return (ok: false, message: 'Gagal menerima order. Coba lagi.');
     }
+  }
+
+  Future<bool> acceptOrder({
+    required String orderDocId,
+    required String driverName,
+    required String vehicleInfo,
+    required String plateNumber,
+    String driverPhone = '',
+  }) async {
+    final res = await acceptOrderChecked(
+      orderDocId: orderDocId,
+      driverName: driverName,
+      vehicleInfo: vehicleInfo,
+      plateNumber: plateNumber,
+      driverPhone: driverPhone,
+    );
+    return res.ok;
   }
 
   Future<void> updateOrderStatus(String orderDocId, String status) async {
@@ -638,6 +717,15 @@ class FirebaseService {
         'status': status,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      final uid = currentUid;
+      if (uid != null && (status == 'completed' || status == 'cancelled')) {
+        await FirebaseFirestore.instance.collection('drivers').doc(uid).set({
+          'role': 'driver',
+          'isBusy': false,
+          'activeOrderId': null,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
     } catch (e) {
       debugPrint('[KuyGo Firebase] Gagal update status order: $e');
     }

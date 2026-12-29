@@ -2184,7 +2184,10 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Widget _buildIncomingOrders() {
+  Widget _buildIncomingOrders({
+    String? activeDocId,
+    String? activePassengerName,
+  }) {
     final stream = FirebaseService.instance.watchSearchingOrders();
     if (stream == null) {
       return const Padding(
@@ -2213,9 +2216,12 @@ class _HomePageState extends State<HomePage> {
             ),
           );
         }
-        final docs = (snapshot.data?.docs ?? const []).toList()
+        final docs = (snapshot.data?.docs ?? const [])
+            .where((doc) => doc.id != activeDocId)
+            .toList()
           ..sort((a, b) => _chatTimestampMillis(b).compareTo(_chatTimestampMillis(a)));
         if (docs.isEmpty) {
+          if (activeDocId != null) return const SizedBox.shrink();
           return const Padding(
             padding: EdgeInsets.only(top: 14),
             child: Box(
@@ -2240,8 +2246,33 @@ class _HomePageState extends State<HomePage> {
           );
         }
 
+        final isBusy = activeDocId != null && activeDocId.isNotEmpty;
+        final busyOwner = (activePassengerName != null && activePassengerName.trim().isNotEmpty)
+            ? activePassengerName.trim()
+            : 'penumpang lain';
+
         return Column(
-          children: docs.take(3).map((doc) {
+          children: [
+            if (isBusy)
+              Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Box(
+                  Row(
+                    children: [
+                      const Icon(Icons.notifications_active_rounded, color: Color(0xFFE67E22), size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${docs.length} order masuk terdeteksi, tetapi Anda tidak dapat menerimanya karena sedang mengantar $busyOwner (Aturan 1 Driver • 1 Penumpang).',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9A5B00)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  color: const Color(0xFFFFF4E5),
+                ),
+              ),
+            ...docs.take(3).map((doc) {
             final d = doc.data();
             final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
             final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
@@ -2266,16 +2297,22 @@ class _HomePageState extends State<HomePage> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFE6F7EE),
+                              color: isBusy
+                                  ? const Color(0xFFFFF4E5)
+                                  : const Color(0xFFE6F7EE),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
-                              'Order Masuk • $rideType',
+                              isBusy
+                                  ? 'Order Masuk (Terkunci) • $rideType'
+                                  : 'Order Masuk • $rideType',
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF2EB872),
+                                color: isBusy
+                                    ? const Color(0xFFE67E22)
+                                    : const Color(0xFF2EB872),
                               ),
                             ),
                           ),
@@ -2299,83 +2336,131 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 8),
                     RouteInfo(pickup, dest, pickLabel: 'Jarak • $distKm km'),
                     const SizedBox(height: 12),
-                    Btn('Terima Order', () async {
-                      final ok = await FirebaseService.instance.acceptOrder(
-                        orderDocId: doc.id,
-                        driverName: driverProfile.name,
-                        driverPhone: driverProfile.phone,
-                        vehicleInfo: driverProfile.vehicleBrand,
-                        plateNumber: driverProfile.plateNumber,
-                      );
-                      if (!mounted) return;
-                      if (ok) {
-                        activeOrderDocId = doc.id;
-                        activeOrderCode = (d['orderCode'] ?? '').toString();
-                        final fareNum = _parseRupiah(fareText);
-                        final parsedKm = d['distanceKm'] is num
-                            ? (d['distanceKm'] as num).toDouble()
-                            : kOrder.km;
-                        final parsedMin = d['durationMinutes'] is num
-                            ? (d['durationMinutes'] as num).toInt()
-                            : kOrder.minutes;
-                        activeOrder = Order(
-                          pickup,
-                          (d['pickupAddress'] ?? '').toString(),
-                          dest,
-                          (d['destinationAddress'] ?? '').toString(),
-                          passengerName,
-                          (d['passengerPhone'] ?? '').toString(),
-                          parsedKm,
-                          parsedMin,
-                          fareNum > 0 ? fareNum : kOrder.fare,
-                        );
-                        if (d['pickupLat'] is num && d['pickupLng'] is num) {
-                          activePickupCoords = LatLng(
-                            (d['pickupLat'] as num).toDouble(),
-                            (d['pickupLng'] as num).toDouble(),
-                          );
-                        }
-                        if (d['destLat'] is num && d['destLng'] is num) {
-                          activeDestCoords = LatLng(
-                            (d['destLat'] as num).toDouble(),
-                            (d['destLng'] as num).toDouble(),
-                          );
-                        }
-                        // Sinkronkan ruang chat real-time & status MySQL agar Admin melihat 'Mulai Perjalanan'
-                        if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
-                          unawaited(ApiService.instance.syncOrderByCode(
-                            orderCode: activeOrderCode!,
-                            status: 'accepted',
-                            driverEmail: driverProfile.email,
-                          ));
-                        }
-                        unawaited(FirebaseService.instance.syncChatSession(
-                          sessionId: 'order_${doc.id}',
+                    if (isBusy)
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE67E22),
+                            side: const BorderSide(color: Color(0xFFF3C583)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () {
+                            showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Order Tidak Dapat Diambil'),
+                                content: Text(
+                                  'Order dari $passengerName tidak bisa diterima karena Anda sedang melayani $busyOwner.\n\nAturan KuyGo: 1 Driver hanya boleh melayani 1 Penumpang dalam satu waktu. Selesaikan perjalanan aktif terlebih dahulu.',
+                                ),
+                                actions: [
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('Mengerti'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                          label: const Text(
+                            'Sedang Mengantar Penumpang Lain',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                        ),
+                      )
+                    else
+                      Btn('Terima Order', () async {
+                        final res = await FirebaseService.instance.acceptOrderChecked(
+                          orderDocId: doc.id,
                           driverName: driverProfile.name,
-                          passengerName: passengerName,
+                          driverPhone: driverProfile.phone,
                           vehicleInfo: driverProfile.vehicleBrand,
                           plateNumber: driverProfile.plateNumber,
-                          route: '$pickup ➔ $dest',
-                        ));
-                        go(context, const StartTripPage());
-                      } else {
-                        toast(context, 'Gagal menerima order. Coba lagi.');
-                      }
-                    }),
+                        );
+                        if (!mounted) return;
+                        if (res.ok) {
+                          _applyActiveOrderFromDoc(doc.id, d);
+                          if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                            unawaited(ApiService.instance.syncOrderByCode(
+                              orderCode: activeOrderCode!,
+                              status: 'accepted',
+                              driverEmail: driverProfile.email,
+                            ));
+                          }
+                          unawaited(FirebaseService.instance.syncChatSession(
+                            sessionId: 'order_${doc.id}',
+                            driverName: driverProfile.name,
+                            passengerName: passengerName,
+                            vehicleInfo: driverProfile.vehicleBrand,
+                            plateNumber: driverProfile.plateNumber,
+                            route: '$pickup ➔ $dest',
+                          ));
+                          go(this.context, const StartTripPage());
+                        } else {
+                          toast(this.context, res.message);
+                        }
+                      }),
                   ],
                 ),
-                color: const Color(0xFFF4F8FF),
+                color: isBusy ? const Color(0xFFFFFAF2) : const Color(0xFFF4F8FF),
               ),
             );
-          }).toList(),
+          }),
+          ],
         );
       },
     );
   }
 
+  void _applyActiveOrderFromDoc(String docId, Map<String, dynamic> d) {
+    final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
+    final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
+    final fareText = (d['fareText'] ?? rp(kOrder.fare)).toString();
+    final passengerName = (d['passengerName'] ?? 'Penumpang').toString();
+    final fareNum = _parseRupiah(fareText);
+    final parsedKm =
+        d['distanceKm'] is num ? (d['distanceKm'] as num).toDouble() : kOrder.km;
+    final parsedMin =
+        d['durationMinutes'] is num ? (d['durationMinutes'] as num).toInt() : kOrder.minutes;
+
+    activeOrderDocId = docId;
+    activeOrderCode = (d['orderCode'] ?? '').toString();
+    activeOrder = Order(
+      pickup,
+      (d['pickupAddress'] ?? '').toString(),
+      dest,
+      (d['destinationAddress'] ?? '').toString(),
+      passengerName,
+      (d['passengerPhone'] ?? '').toString(),
+      parsedKm,
+      parsedMin,
+      fareNum > 0 ? fareNum : kOrder.fare,
+    );
+    if (d['pickupLat'] is num && d['pickupLng'] is num) {
+      activePickupCoords = LatLng(
+        (d['pickupLat'] as num).toDouble(),
+        (d['pickupLng'] as num).toDouble(),
+      );
+    }
+    if (d['destLat'] is num && d['destLng'] is num) {
+      activeDestCoords = LatLng(
+        (d['destLat'] as num).toDouble(),
+        (d['destLng'] as num).toDouble(),
+      );
+    }
+  }
+
   Future<void> _set(bool v) async {
     if (v == online && !_checkingLocation) return;
     if (!v) {
+      if (activeOrderDocId != null && activeOrderDocId!.isNotEmpty) {
+        toast(context, 'Selesaikan perjalanan aktif terlebih dahulu sebelum Offline.');
+        return;
+      }
       setState(() {
         online = false;
         _driverCoords = null;
@@ -2833,7 +2918,95 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(width: 10),
                     _quick(Icons.person, 'Profil', () => widget.onTab(3)),
                   ]),
-                  _buildIncomingOrders(),
+                  StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: FirebaseService.instance.watchDriverActiveOrders(),
+                    builder: (context, activeSnap) {
+                      final activeDocs = activeSnap.data?.docs ?? const [];
+                      final hasRemoteActive = activeDocs.isNotEmpty;
+                      final activeDoc = hasRemoteActive ? activeDocs.first : null;
+                      final activeData = activeDoc?.data();
+                      final activeDocId = activeDoc?.id;
+                      final activeStatus = (activeData?['status'] ?? '').toString();
+                      final activePassenger = activeData != null
+                          ? (activeData['passengerName'] ?? 'Penumpang').toString()
+                          : null;
+
+                      if (activeDoc != null && activeData != null) {
+                        _applyActiveOrderFromDoc(activeDoc.id, activeData);
+                      } else if (activeSnap.connectionState == ConnectionState.active &&
+                          activeDocs.isEmpty) {
+                        activeOrderDocId = null;
+                        activeOrderCode = null;
+                      }
+
+                      return Column(
+                        children: [
+                          if (activeDoc != null && activeData != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: Box(
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFDCE8FF),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            activeStatus == 'on_trip'
+                                                ? 'Perjalanan Aktif • Di Perjalanan'
+                                                : activeStatus == 'arrived'
+                                                    ? 'Perjalanan Aktif • Sampai Tujuan'
+                                                    : 'Perjalanan Aktif • Mulai Perjalanan',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: navy,
+                                            ),
+                                          ),
+                                        ),
+                                        const Text(
+                                          '1 Driver • 1 Penumpang',
+                                          style: TextStyle(fontSize: 11, color: grey, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Penumpang: ${activePassenger ?? activeOrder.passenger}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 14),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    RouteInfo(activeOrder.pickup, activeOrder.dest),
+                                    const SizedBox(height: 12),
+                                    Btn('Lanjutkan Perjalanan', () {
+                                      _applyActiveOrderFromDoc(activeDoc.id, activeData);
+                                      if (activeStatus == 'on_trip') {
+                                        go(c, const TripPage(initialStage: 1));
+                                      } else if (activeStatus == 'arrived') {
+                                        go(c, const TripPage(initialStage: 2));
+                                      } else {
+                                        go(c, const StartTripPage());
+                                      }
+                                    }),
+                                  ],
+                                ),
+                                color: const Color(0xFFEEF4FF),
+                              ),
+                            ),
+                          _buildIncomingOrders(
+                            activeDocId: activeDocId,
+                            activePassengerName: activePassenger,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               ],
             ),
@@ -2883,6 +3056,125 @@ class SearchOrderPage extends StatelessWidget {
       );
 }
 
+class _BusyIncomingOrderNotice extends StatefulWidget {
+  const _BusyIncomingOrderNotice();
+
+  @override
+  State<_BusyIncomingOrderNotice> createState() =>
+      _BusyIncomingOrderNoticeState();
+}
+
+class _BusyIncomingOrderNoticeState extends State<_BusyIncomingOrderNotice> {
+  final Set<String> _seenIds = <String>{};
+  String? _dismissedTopId;
+
+  @override
+  Widget build(BuildContext context) {
+    final stream = FirebaseService.instance.watchSearchingOrders();
+    if (stream == null) return const SizedBox.shrink();
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: stream,
+      builder: (context, snapshot) {
+        final docs = (snapshot.data?.docs ?? const [])
+            .where((d) => d.id != activeOrderDocId)
+            .toList()
+          ..sort((a, b) => _chatTimestampMillis(b).compareTo(_chatTimestampMillis(a)));
+        if (docs.isEmpty) return const SizedBox.shrink();
+
+        final newest = docs.first;
+        final d = newest.data();
+        final passenger = (d['passengerName'] ?? 'Penumpang').toString();
+        final pickup = (d['pickupTitle'] ?? 'Lokasi jemput').toString();
+        final dest = (d['destinationTitle'] ?? 'Tujuan').toString();
+        final fare = (d['fareText'] ?? '').toString();
+
+        if (!_seenIds.contains(newest.id)) {
+          _seenIds.add(newest.id);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: const Color(0xFF9A5B00),
+                duration: const Duration(seconds: 4),
+                content: Text(
+                  'Order masuk dari $passenger ($fare) ditolak otomatis: sedang melayani ${activeOrder.passenger} (1 Driver 1 Penumpang).',
+                ),
+              ),
+            );
+          });
+        }
+
+        if (_dismissedTopId == newest.id) {
+          return const SizedBox.shrink();
+        }
+
+        return Container(
+          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF4E5),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFF3C583)),
+            boxShadow: const [
+              BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 3)),
+            ],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Icon(Icons.notifications_active_rounded, color: Color(0xFFE67E22), size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Order Baru Masuk • $passenger ${fare.isNotEmpty ? "($fare)" : ""}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        color: Color(0xFF7A4400),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$pickup ➔ $dest',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: deep),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Tidak bisa diterima karena sedang mengantar ${activeOrder.passenger} (1 Driver 1 Penumpang).',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB25E09),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF9A5B00)),
+                onPressed: () => setState(() => _dismissedTopId = newest.id),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class StartTripPage extends StatelessWidget {
   const StartTripPage({super.key});
   @override
@@ -2890,9 +3182,19 @@ class StartTripPage extends StatelessWidget {
         body: Column(children: [
           const Header('Mulai perjalanan'),
           Expanded(
-            child: MapMock(
-              pickup: activePickupCoords,
-              dest: activeDestCoords,
+            child: Stack(
+              children: [
+                MapMock(
+                  pickup: activePickupCoords,
+                  dest: activeDestCoords,
+                ),
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _BusyIncomingOrderNotice(),
+                ),
+              ],
             ),
           ),
           Sheet([
@@ -3013,13 +3315,14 @@ class StartTripPage extends StatelessWidget {
 }
 
 class TripPage extends StatefulWidget {
-  const TripPage({super.key});
+  final int initialStage;
+  const TripPage({super.key, this.initialStage = 0});
   @override
   State<TripPage> createState() => _TripPageState();
 }
 
 class _TripPageState extends State<TripPage> {
-  int stage = 0;
+  late int stage = widget.initialStage.clamp(0, 2);
   Timer? _gpsTimer;
   static const titles = ['Menuju lokasi jemput', 'Perjalanan sedang berlangsung', 'Tiba di Tujuan'];
   static const btns = ['Penumpang sudah naik', 'Sampai di tujuan', 'Selesai'];
@@ -3062,9 +3365,19 @@ class _TripPageState extends State<TripPage> {
       body: Column(children: [
         const Header('Navigasi order'),
         Expanded(
-          child: MapMock(
-            pickup: activePickupCoords,
-            dest: activeDestCoords,
+          child: Stack(
+            children: [
+              MapMock(
+                pickup: activePickupCoords,
+                dest: activeDestCoords,
+              ),
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _BusyIncomingOrderNotice(),
+              ),
+            ],
           ),
         ),
         Sheet([
@@ -3225,6 +3538,8 @@ class _PaymentPageState extends State<PaymentPage> {
       paymentMethod: selected.$1,
       paymentStatus: 'paid',
     ));
+    activeOrderDocId = null;
+    activeOrderCode = null;
     if (!mounted) return;
     setState(() => _saving = false);
     Navigator.push(
@@ -4145,15 +4460,15 @@ class _FinanceEntry {
   });
 }
 
-class _DailyChartBucket {
-  final String dayLabel;
-  final String dateKey;
+class _ChartBucket {
+  final String label;
+  final String shortLabel;
   int income = 0;
   int expense = 0;
 
-  _DailyChartBucket({
-    required this.dayLabel,
-    required this.dateKey,
+  _ChartBucket({
+    required this.label,
+    required this.shortLabel,
   });
 }
 
@@ -4163,8 +4478,9 @@ class _EarningsPageState extends State<EarningsPage> {
   int _totalIncome = 0;
   int _totalExpense = 0;
   int _orderCount = 0;
+  int _chartPeriod = 0; // 0: Harian, 1: Mingguan, 2: Bulanan
   int _filterIndex = 0; // 0: Semua, 1: Pendapatan, 2: Pengeluaran
-  int? _selectedDayIndex;
+  int? _selectedBarIndex;
 
   List<_FinanceEntry> _incomeEntries = const [];
   List<_FinanceEntry> _expenseEntries = const [];
@@ -4303,30 +4619,104 @@ class _EarningsPageState extends State<EarningsPage> {
     await Future<void>.delayed(const Duration(milliseconds: 350));
   }
 
-  List<_DailyChartBucket> _build7DayBuckets() {
+  List<_ChartBucket> _buildPeriodBuckets() {
     final now = DateTime.now();
-    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-    final buckets = <_DailyChartBucket>[];
-    final byKey = <String, _DailyChartBucket>{};
+    final today = DateTime(now.year, now.month, now.day);
 
-    for (var i = 6; i >= 0; i--) {
-      final d = DateTime(now.year, now.month, now.day).subtract(Duration(days: i));
-      final key = '${d.year}-${d.month}-${d.day}';
-      final label = i == 0 ? 'Hari ini' : dayNames[d.weekday % 7];
-      final b = _DailyChartBucket(dayLabel: label, dateKey: key);
-      buckets.add(b);
-      byKey[key] = b;
+    if (_chartPeriod == 0) {
+      // Harian: 7 hari terakhir
+      const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      final buckets = <_ChartBucket>[];
+      final byKey = <String, _ChartBucket>{};
+      for (var i = 6; i >= 0; i--) {
+        final d = today.subtract(Duration(days: i));
+        final key = '${d.year}-${d.month}-${d.day}';
+        final fullLabel = i == 0
+            ? 'Hari ini (${d.day}/${d.month})'
+            : '${dayNames[d.weekday % 7]} ${d.day}/${d.month}';
+        final shortLabel = i == 0 ? 'Kini' : dayNames[d.weekday % 7];
+        final b = _ChartBucket(label: fullLabel, shortLabel: shortLabel);
+        buckets.add(b);
+        byKey[key] = b;
+      }
+      for (final e in _incomeEntries) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+        byKey['${dt.year}-${dt.month}-${dt.day}']?.income += e.amount;
+      }
+      for (final e in _expenseEntries) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+        byKey['${dt.year}-${dt.month}-${dt.day}']?.expense += e.amount;
+      }
+      return buckets;
     }
 
+    if (_chartPeriod == 1) {
+      // Mingguan: 4 minggu terakhir (Senin - Minggu)
+      final startOfThisWeek = today.subtract(Duration(days: today.weekday - 1));
+      final buckets = <_ChartBucket>[];
+      final weekStarts = <DateTime>[];
+      for (var w = 3; w >= 0; w--) {
+        final start = startOfThisWeek.subtract(Duration(days: w * 7));
+        final end = start.add(const Duration(days: 6));
+        weekStarts.add(start);
+        final fullLabel = w == 0
+            ? 'Minggu Ini (${start.day}/${start.month}-${end.day}/${end.month})'
+            : '${start.day}/${start.month} - ${end.day}/${end.month}';
+        final shortLabel = w == 0 ? 'Mgg Ini' : 'Mgg -$w';
+        buckets.add(_ChartBucket(label: fullLabel, shortLabel: shortLabel));
+      }
+      for (final e in _incomeEntries) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+        final dayOnly = DateTime(dt.year, dt.month, dt.day);
+        for (var i = 0; i < weekStarts.length; i++) {
+          final start = weekStarts[i];
+          final end = start.add(const Duration(days: 7));
+          if (!dayOnly.isBefore(start) && dayOnly.isBefore(end)) {
+            buckets[i].income += e.amount;
+            break;
+          }
+        }
+      }
+      for (final e in _expenseEntries) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+        final dayOnly = DateTime(dt.year, dt.month, dt.day);
+        for (var i = 0; i < weekStarts.length; i++) {
+          final start = weekStarts[i];
+          final end = start.add(const Duration(days: 7));
+          if (!dayOnly.isBefore(start) && dayOnly.isBefore(end)) {
+            buckets[i].expense += e.amount;
+            break;
+          }
+        }
+      }
+      return buckets;
+    }
+
+    // Bulanan: 6 bulan terakhir
+    const monthNames = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    final buckets = <_ChartBucket>[];
+    final byMonthKey = <String, _ChartBucket>{};
+    for (var m = 5; m >= 0; m--) {
+      final d = DateTime(now.year, now.month - m, 1);
+      final key = '${d.year}-${d.month}';
+      final mName = monthNames[d.month - 1];
+      final b = _ChartBucket(
+        label: m == 0 ? 'Bulan Ini ($mName ${d.year})' : '$mName ${d.year}',
+        shortLabel: mName,
+      );
+      buckets.add(b);
+      byMonthKey[key] = b;
+    }
     for (final e in _incomeEntries) {
       final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
-      final key = '${dt.year}-${dt.month}-${dt.day}';
-      byKey[key]?.income += e.amount;
+      byMonthKey['${dt.year}-${dt.month}']?.income += e.amount;
     }
     for (final e in _expenseEntries) {
       final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
-      final key = '${dt.year}-${dt.month}-${dt.day}';
-      byKey[key]?.expense += e.amount;
+      byMonthKey['${dt.year}-${dt.month}']?.expense += e.amount;
     }
     return buckets;
   }
@@ -4498,11 +4888,15 @@ class _EarningsPageState extends State<EarningsPage> {
   @override
   Widget build(BuildContext c) {
     final netIncome = _totalIncome - _totalExpense;
-    final buckets = _build7DayBuckets();
+    final buckets = _buildPeriodBuckets();
     var maxBar = 10000;
+    var periodIncomeTotal = 0;
+    var periodExpenseTotal = 0;
     for (final b in buckets) {
       if (b.income > maxBar) maxBar = b.income;
       if (b.expense > maxBar) maxBar = b.expense;
+      periodIncomeTotal += b.income;
+      periodExpenseTotal += b.expense;
     }
 
     final combined = <_FinanceEntry>[
@@ -4510,11 +4904,17 @@ class _EarningsPageState extends State<EarningsPage> {
       if (_filterIndex != 1) ..._expenseEntries,
     ]..sort((a, b) => b.millis.compareTo(a.millis));
 
-    final selectedBucket = (_selectedDayIndex != null &&
-            _selectedDayIndex! >= 0 &&
-            _selectedDayIndex! < buckets.length)
-        ? buckets[_selectedDayIndex!]
+    final selectedBucket = (_selectedBarIndex != null &&
+            _selectedBarIndex! >= 0 &&
+            _selectedBarIndex! < buckets.length)
+        ? buckets[_selectedBarIndex!]
         : buckets.last;
+
+    final chartTitle = _chartPeriod == 0
+        ? 'Grafik Harian (7 Hari)'
+        : _chartPeriod == 1
+            ? 'Grafik Mingguan (4 Minggu)'
+            : 'Grafik Bulanan (6 Bulan)';
 
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
@@ -4609,15 +5009,17 @@ class _EarningsPageState extends State<EarningsPage> {
 
               const SizedBox(height: 14),
 
-              // ── Grafik Pendapatan vs Pengeluaran 7 Hari Terakhir ──
+              // ── Grafik Pendapatan vs Pengeluaran (Harian / Mingguan / Bulanan) ──
               Box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Grafik 7 Hari Terakhir',
-                        style: TextStyle(fontWeight: FontWeight.w800, color: deep, fontSize: 15),
+                        chartTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: deep, fontSize: 15),
                       ),
                     ),
                     Row(mainAxisSize: MainAxisSize.min, children: [
@@ -4631,7 +5033,41 @@ class _EarningsPageState extends State<EarningsPage> {
                     ]),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    for (var i = 0; i < 3; i++)
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: i < 2 ? 6 : 0),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(() {
+                              _chartPeriod = i;
+                              _selectedBarIndex = null;
+                            }),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                color: _chartPeriod == i ? navy : bg,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                ['Harian', 'Mingguan', 'Bulanan'][i],
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _chartPeriod == i ? Colors.white : navy,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -4639,20 +5075,33 @@ class _EarningsPageState extends State<EarningsPage> {
                     color: bg,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        selectedBucket.dayLabel,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: deep),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              selectedBucket.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: deep),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '+${rp(selectedBucket.income)}  |  -${rp(selectedBucket.expense)}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: navy),
+                          ),
+                        ],
                       ),
-                      Flexible(
-                        child: Text(
-                          '+${rp(selectedBucket.income)}  |  -${rp(selectedBucket.expense)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: navy),
-                        ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Total periode: +${rp(periodIncomeTotal)} • -${rp(periodExpenseTotal)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: grey),
                       ),
                     ],
                   ),
@@ -4679,19 +5128,19 @@ class _EarningsPageState extends State<EarningsPage> {
                           ],
                         ),
                       ),
-                      // 7 Hari Bar Berpasangan
+                      // Bar Berpasangan (Harian / Mingguan / Bulanan)
                       for (var i = 0; i < buckets.length; i++)
                         Expanded(
                           child: GestureDetector(
-                            onTap: () => setState(() => _selectedDayIndex = i),
+                            onTap: () => setState(() => _selectedBarIndex = i),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
                                 Expanded(
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                                    padding: const EdgeInsets.symmetric(horizontal: 2),
                                     decoration: BoxDecoration(
-                                      color: _selectedDayIndex == i
+                                      color: _selectedBarIndex == i
                                           ? navy.withValues(alpha: 0.06)
                                           : Colors.transparent,
                                       borderRadius: BorderRadius.circular(8),
@@ -4702,7 +5151,7 @@ class _EarningsPageState extends State<EarningsPage> {
                                       children: [
                                         AnimatedContainer(
                                           duration: const Duration(milliseconds: 300),
-                                          width: 10,
+                                          width: buckets.length <= 4 ? 14 : 10,
                                           height: buckets[i].income == 0
                                               ? 4
                                               : (buckets[i].income / maxBar * 112).clamp(6.0, 112.0),
@@ -4714,7 +5163,7 @@ class _EarningsPageState extends State<EarningsPage> {
                                         const SizedBox(width: 3),
                                         AnimatedContainer(
                                           duration: const Duration(milliseconds: 300),
-                                          width: 10,
+                                          width: buckets.length <= 4 ? 14 : 10,
                                           height: buckets[i].expense == 0
                                               ? 4
                                               : (buckets[i].expense / maxBar * 112).clamp(6.0, 112.0),
@@ -4729,14 +5178,15 @@ class _EarningsPageState extends State<EarningsPage> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  buckets[i].dayLabel == 'Hari ini' ? 'Kini' : buckets[i].dayLabel,
+                                  buckets[i].shortLabel,
                                   maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 10,
-                                    fontWeight: (i == buckets.length - 1 || _selectedDayIndex == i)
+                                    fontWeight: (i == buckets.length - 1 || _selectedBarIndex == i)
                                         ? FontWeight.w800
                                         : FontWeight.w500,
-                                    color: (i == buckets.length - 1 || _selectedDayIndex == i) ? navy : grey,
+                                    color: (i == buckets.length - 1 || _selectedBarIndex == i) ? navy : grey,
                                   ),
                                 ),
                               ],
