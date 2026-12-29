@@ -31,4 +31,5 @@ Route::prefix('admin')->name('admin.')->middleware('auth')->group(function () {
     Route::delete('/orders/{order}', [OrderController::class, 'destroy'])->name('orders.destroy');
 
     Route::get('/payments', [PaymentController::class, 'index'])->name('payments.index');
+    Route::post('/payments/{payment}/sync', [PaymentController::class, 'sync'])->name('payments.sync');
 });

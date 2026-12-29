@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Order;
+use App\Models\Payment;
 use Illuminate\Support\Facades\Http;
 
 class MidtransService
@@ -148,5 +149,52 @@ class MidtransService
             'bank_transfer', 'echannel', 'bca_va', 'bni_va', 'bri_va', 'permata_va' => 'transfer_bank',
             default => $paymentType ?: 'midtrans',
         };
+    }
+
+    /**
+     * Sinkronkan satu record Payment dengan API Midtrans berdasarkan "{order_code}-P{id}".
+     */
+    public function syncPayment(Payment $payment): string
+    {
+        if ($payment->status === 'paid') {
+            return 'paid';
+        }
+        if (! $this->isConfigured()) {
+            return 'unconfigured';
+        }
+
+        $order = $payment->order;
+        if (! $order) {
+            return 'not_found';
+        }
+
+        $midtransOrderId = $order->order_code.'-P'.$payment->id;
+        $status = $this->transactionStatus($midtransOrderId);
+        if ($status === null) {
+            return 'not_found';
+        }
+
+        $transactionStatus = (string) ($status['transaction_status'] ?? '');
+        $method = $this->mapPaymentType($status['payment_type'] ?? null);
+
+        if (in_array($transactionStatus, ['capture', 'settlement'], true)) {
+            $payment->update([
+                'status' => 'paid',
+                'method' => $method,
+                'paid_at' => now(),
+            ]);
+            $order->update([
+                'payment_method' => $method,
+                'payment_status' => 'paid',
+            ]);
+            return 'paid';
+        }
+
+        if (in_array($transactionStatus, ['deny', 'cancel', 'expire', 'failure'], true)) {
+            $payment->update(['status' => 'failed']);
+            return 'failed';
+        }
+
+        return 'pending';
     }
 }
