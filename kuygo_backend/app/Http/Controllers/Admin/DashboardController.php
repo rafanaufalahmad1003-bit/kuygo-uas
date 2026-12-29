@@ -19,7 +19,9 @@ class DashboardController extends Controller
             'drivers_online' => Driver::where('is_online', true)->count(),
             'drivers_pending' => Driver::where('status', 'pending')->count(),
             'orders' => Order::count(),
+            'orders_in_progress' => Order::whereIn('status', ['accepted', 'on_trip', 'arrived'])->count(),
             'orders_completed' => Order::where('status', 'completed')->count(),
+            'orders_cancelled' => Order::where('status', 'cancelled')->count(),
             'revenue' => (int) Payment::where('status', 'paid')->sum('amount'),
         ];
 

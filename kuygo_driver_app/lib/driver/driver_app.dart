@@ -2341,7 +2341,14 @@ class _HomePageState extends State<HomePage> {
                             (d['destLng'] as num).toDouble(),
                           );
                         }
-                        // Sinkronkan ruang chat real-time agar langsung tersambung ke Passenger
+                        // Sinkronkan ruang chat real-time & status MySQL agar Admin melihat 'Mulai Perjalanan'
+                        if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                          unawaited(ApiService.instance.syncOrderByCode(
+                            orderCode: activeOrderCode!,
+                            status: 'accepted',
+                            driverEmail: driverProfile.email,
+                          ));
+                        }
                         unawaited(FirebaseService.instance.syncChatSession(
                           sessionId: 'order_${doc.id}',
                           driverName: driverProfile.name,
@@ -2944,8 +2951,62 @@ class StartTripPage extends StatelessWidget {
                 // Status awal TripPage adalah stage 0 ('accepted' = menuju lokasi jemput)
                 unawaited(FirebaseService.instance.updateOrderStatus(docId, 'accepted'));
               }
+              if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                unawaited(ApiService.instance.syncOrderByCode(
+                  orderCode: activeOrderCode!,
+                  status: 'accepted',
+                  driverEmail: driverProfile.email,
+                ));
+              }
               go(c, const TripPage());
             }),
+            const SizedBox(height: 8),
+            Center(
+              child: TextButton(
+                onPressed: () {
+                  showDialog<void>(
+                    context: c,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Batalkan Order?'),
+                      content: const Text(
+                        'Order akan dibatalkan dan tercatat sebagai Dibatalkan untuk penumpang dan admin.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Tidak'),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: red),
+                          onPressed: () {
+                            final docId = activeOrderDocId;
+                            if (docId != null) {
+                              unawaited(FirebaseService.instance.updateOrderStatus(docId, 'cancelled'));
+                            }
+                            if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                              unawaited(ApiService.instance.syncOrderByCode(
+                                orderCode: activeOrderCode!,
+                                status: 'cancelled',
+                                driverEmail: driverProfile.email,
+                              ));
+                            }
+                            activeOrderDocId = null;
+                            activeOrderCode = null;
+                            Navigator.pop(ctx);
+                            home(c);
+                          },
+                          child: const Text('Ya, Batalkan'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                child: const Text(
+                  'Batalkan Order',
+                  style: TextStyle(color: red, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
           ]),
         ]),
       );
@@ -3029,14 +3090,35 @@ class _TripPageState extends State<TripPage> {
               if (docId != null) {
                 unawaited(FirebaseService.instance.updateOrderStatus(docId, 'on_trip'));
               }
+              if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                unawaited(ApiService.instance.syncOrderByCode(
+                  orderCode: activeOrderCode!,
+                  status: 'on_trip',
+                  driverEmail: driverProfile.email,
+                ));
+              }
             } else if (stage == 1) {
               setState(() => stage = 2);
               if (docId != null) {
                 unawaited(FirebaseService.instance.updateOrderStatus(docId, 'arrived'));
               }
+              if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                unawaited(ApiService.instance.syncOrderByCode(
+                  orderCode: activeOrderCode!,
+                  status: 'arrived',
+                  driverEmail: driverProfile.email,
+                ));
+              }
             } else {
               if (docId != null) {
                 unawaited(FirebaseService.instance.updateOrderStatus(docId, 'completed'));
+              }
+              if (activeOrderCode != null && activeOrderCode!.isNotEmpty) {
+                unawaited(ApiService.instance.syncOrderByCode(
+                  orderCode: activeOrderCode!,
+                  status: 'completed',
+                  driverEmail: driverProfile.email,
+                ));
               }
               go(c, const PaymentPage());
             }
@@ -3136,6 +3218,13 @@ class _PaymentPageState extends State<PaymentPage> {
         paymentMethodName: methodLabel,
       ));
     }
+    unawaited(ApiService.instance.syncOrderByCode(
+      orderCode: _orderCode,
+      status: 'completed',
+      driverEmail: driverProfile.email,
+      paymentMethod: selected.$1,
+      paymentStatus: 'paid',
+    ));
     if (!mounted) return;
     setState(() => _saving = false);
     Navigator.push(

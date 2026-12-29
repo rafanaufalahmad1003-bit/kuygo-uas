@@ -9,8 +9,8 @@
             <input type="text" name="q" value="{{ request('q') }}" placeholder="Cari kode, jemput, atau tujuan">
             <select name="status">
                 <option value="">Semua status</option>
-                @foreach (['pending', 'accepted', 'on_trip', 'completed', 'cancelled'] as $status)
-                    <option value="{{ $status }}" @selected(request('status') === $status)>{{ $status }}</option>
+                @foreach (\App\Models\Order::STATUS_META as $status => $meta)
+                    <option value="{{ $status }}" @selected(request('status') === $status)>{{ $meta['label'] }}</option>
                 @endforeach
             </select>
             <select name="payment_status">
@@ -56,7 +56,7 @@
                         <br><small>{{ $order->payment_method ?: '-' }}</small>
                     </td>
                     <td>
-                        <span class="badge {{ $order->status === 'completed' ? 'green' : ($order->status === 'cancelled' ? 'red' : 'blue') }}">{{ $order->status }}</span>
+                        <span class="badge {{ $order->statusBadge() }}">{{ $order->statusLabel() }}</span>
                     </td>
                     <td>
                         <div class="inline">
@@ -64,8 +64,8 @@
                                 @csrf
                                 @method('PATCH')
                                 <select name="status">
-                                    @foreach (['pending', 'accepted', 'on_trip', 'completed', 'cancelled'] as $s)
-                                        <option value="{{ $s }}" @selected($order->status === $s)>{{ $s }}</option>
+                                    @foreach (\App\Models\Order::STATUS_META as $s => $meta)
+                                        <option value="{{ $s }}" @selected($order->status === $s)>{{ $meta['label'] }}</option>
                                     @endforeach
                                 </select>
                                 <button class="btn small" type="submit">Simpan</button>

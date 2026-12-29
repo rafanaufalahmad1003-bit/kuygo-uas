@@ -18,7 +18,7 @@
         <div class="card">
             <div class="label">Pesanan</div>
             <div class="value">{{ $stats['orders'] }}</div>
-            <div class="hint">{{ $stats['orders_completed'] }} selesai</div>
+            <div class="hint">{{ $stats['orders_in_progress'] }} berjalan · {{ $stats['orders_completed'] }} selesai · {{ $stats['orders_cancelled'] }} batal</div>
         </div>
         <div class="card">
             <div class="label">Pendapatan</div>
@@ -29,12 +29,12 @@
 
     <div class="grid-2">
         <div class="panel">
-            <h2>Pesanan Terbaru</h2>
+            <h2>Pesanan &amp; Perjalanan Terbaru</h2>
             <table>
                 <thead>
                 <tr>
                     <th>Kode</th>
-                    <th>Penumpang</th>
+                    <th>Penumpang / Driver</th>
                     <th>Rute</th>
                     <th>Tarif</th>
                     <th>Status</th>
@@ -44,10 +44,15 @@
                 @forelse ($recentOrders as $order)
                     <tr>
                         <td><strong>{{ $order->order_code }}</strong></td>
-                        <td>{{ $order->passenger->name ?? '-' }}</td>
+                        <td>
+                            {{ $order->passenger->name ?? '-' }}
+                            @if ($order->driver)
+                                <br><small>Driver: {{ $order->driver->name }}</small>
+                            @endif
+                        </td>
                         <td>{{ $order->pickup_address }} <small>→</small> {{ $order->destination_address }}</td>
                         <td>Rp {{ number_format($order->fare, 0, ',', '.') }}</td>
-                        <td><span class="badge {{ in_array($order->status, ['completed']) ? 'green' : ($order->status === 'cancelled' ? 'red' : 'blue') }}">{{ $order->status }}</span></td>
+                        <td><span class="badge {{ $order->statusBadge() }}">{{ $order->statusLabel() }}</span></td>
                     </tr>
                 @empty
                     <tr><td colspan="5" class="empty">Belum ada pesanan.</td></tr>
@@ -57,18 +62,20 @@
         </div>
 
         <div class="panel">
-            <h2>Status Pesanan</h2>
+            <h2>Status Perjalanan Driver</h2>
             <table>
-                <thead><tr><th>Status</th><th>Jumlah</th></tr></thead>
+                <thead><tr><th>Tahap Perjalanan</th><th>Jumlah</th></tr></thead>
                 <tbody>
-                @forelse ($orderByStatus as $status => $total)
+                @foreach (\App\Models\Order::STATUS_META as $statusKey => $meta)
                     <tr>
-                        <td><span class="badge {{ $status === 'completed' ? 'green' : ($status === 'cancelled' ? 'red' : 'blue') }}">{{ $status }}</span></td>
-                        <td><strong>{{ $total }}</strong></td>
+                        <td>
+                            <a href="{{ route('admin.trips.index', ['status' => $statusKey]) }}">
+                                <span class="badge {{ $meta['badge'] }}">{{ $meta['label'] }}</span>
+                            </a>
+                        </td>
+                        <td><strong>{{ $orderByStatus[$statusKey] ?? 0 }}</strong></td>
                     </tr>
-                @empty
-                    <tr><td colspan="2" class="empty">Belum ada data.</td></tr>
-                @endforelse
+                @endforeach
                 </tbody>
             </table>
         </div>

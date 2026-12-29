@@ -534,4 +534,39 @@ class ApiService {
     );
     return res != null && res['success'] == true;
   }
+
+  /// Sinkronkan status perjalanan/pembayaran dari Driver ke MySQL Admin berdasarkan order_code.
+  Future<bool> syncOrderByCode({
+    required String orderCode,
+    required String status,
+    String? driverEmail,
+    String? paymentMethod,
+    String? paymentStatus,
+  }) async {
+    final code = orderCode.trim();
+    if (code.isEmpty) return false;
+    final search = await _send('GET', '/orders', query: {'q': code});
+    final list = search?['data'];
+    int? orderId;
+    if (list is List) {
+      for (final item in list) {
+        if (item is Map<String, dynamic> &&
+            ((item['order_code'] as String?) ?? '').toUpperCase() ==
+                code.toUpperCase()) {
+          orderId = (item['id'] as num?)?.toInt();
+          break;
+        }
+      }
+    }
+    if (orderId == null) return false;
+    final driverId =
+        driverEmail != null ? await _findDriverId(driverEmail) : null;
+    final res = await _send('PATCH', '/orders/$orderId', body: {
+      'status': status,
+      if (driverId != null) 'driver_id': driverId,
+      if (paymentMethod != null) 'payment_method': paymentMethod,
+      if (paymentStatus != null) 'payment_status': paymentStatus,
+    });
+    return res != null && res['success'] == true;
+  }
 }

@@ -24,6 +24,11 @@ class RideBookingStore {
   /// ID dokumen order real-time di Firestore (`orders/{firestoreOrderId}`).
   String? firestoreOrderId;
 
+  /// Status & metode pembayaran order aktif (dipilih setelah dapat driver).
+  String? selectedPaymentId;
+  String? selectedPaymentName;
+  String paymentStatus = 'unpaid'; // unpaid | pending_cash | paid
+
   /// Data driver yang menerima order (diperbarui real-time dari Firestore).
   String? driverUid;
   String driverName = 'Ahmad Rizky';
@@ -37,11 +42,24 @@ class RideBookingStore {
     orderId = null;
     orderCode = null;
     firestoreOrderId = null;
+    selectedPaymentId = null;
+    selectedPaymentName = null;
+    paymentStatus = 'unpaid';
     driverUid = null;
     driverName = 'Ahmad Rizky';
     driverPhone = '081263038827';
     vehicleInfo = 'Honda Vario 150';
     plateNumber = 'BL 4567 KY';
+  }
+
+  void setPaymentSelection({
+    required String methodId,
+    required String methodName,
+    required String status,
+  }) {
+    selectedPaymentId = methodId;
+    selectedPaymentName = methodName;
+    paymentStatus = status;
   }
 
   void setAssignedDriver({

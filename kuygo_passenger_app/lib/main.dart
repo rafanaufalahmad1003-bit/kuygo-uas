@@ -125,6 +125,7 @@ class KuyGoApp extends StatelessWidget {
               builder: (_) => PaymentMethodsScreen(
                 isCheckout: rawArgs['isCheckout'] as bool? ?? false,
                 totalAmount: rawArgs['totalAmount'] as String? ?? 'Rp 12.000',
+                nextRoute: rawArgs['nextRoute'] as String?,
               ),
             );
           }
@@ -150,6 +151,7 @@ class KuyGoApp extends StatelessWidget {
             builder: (_) => PaymentSuccessScreen(
               totalAmount: args['totalAmount'] as String? ?? 'Rp 12.000',
               methodName: args['methodName'] as String?,
+              nextRoute: args['nextRoute'] as String?,
             ),
           );
         }

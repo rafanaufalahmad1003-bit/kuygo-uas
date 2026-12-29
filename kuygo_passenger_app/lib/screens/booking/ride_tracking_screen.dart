@@ -312,6 +312,30 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: RideBookingStore.instance.paymentStatus == 'paid'
+                              ? AppColors.successLight
+                              : const Color(0xFFFFF4E5),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          RideBookingStore.instance.paymentStatus == 'paid'
+                              ? 'Lunas • ${RideBookingStore.instance.selectedPaymentName ?? 'Online'}'
+                              : RideBookingStore.instance.paymentStatus == 'pending_cash'
+                                  ? 'Tunai (${RideBookingStore.instance.fareText})'
+                                  : RideBookingStore.instance.fareText,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: RideBookingStore.instance.paymentStatus == 'paid'
+                                ? AppColors.success
+                                : AppColors.warning,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
 

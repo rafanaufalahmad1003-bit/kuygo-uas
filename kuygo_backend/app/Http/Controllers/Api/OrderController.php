@@ -161,7 +161,7 @@ class OrderController extends Controller
             'fare' => ['nullable', 'integer', 'min:0'],
             'payment_method' => ['nullable', 'string', 'max:40'],
             'payment_status' => ['nullable', 'in:unpaid,paid,refunded'],
-            'status' => ['nullable', 'in:pending,accepted,on_trip,completed,cancelled'],
+            'status' => ['nullable', 'in:pending,accepted,on_trip,arrived,completed,cancelled'],
             'ordered_at' => ['nullable', 'date'],
         ];
     }

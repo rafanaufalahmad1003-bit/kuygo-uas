@@ -255,13 +255,100 @@ class DriverFoundScreen extends StatelessWidget {
                         ),
                       ),
 
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 14),
 
-                      // Pantau Perjalanan Button
+                      // Ringkasan Tarif & Status Pembayaran
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.background,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.grey200),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Total Tarif Perjalanan',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    booking.fareText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.primaryDark,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: booking.paymentStatus == 'paid'
+                                    ? AppColors.successLight
+                                    : booking.paymentStatus == 'pending_cash'
+                                        ? const Color(0xFFEFF5FF)
+                                        : AppColors.warningLight,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                booking.paymentStatus == 'paid'
+                                    ? 'Lunas (${booking.selectedPaymentName ?? 'Online'})'
+                                    : booking.paymentStatus == 'pending_cash'
+                                        ? 'Tunai Dipilih'
+                                        : 'Pilih Pembayaran',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: booking.paymentStatus == 'paid'
+                                      ? AppColors.success
+                                      : booking.paymentStatus == 'pending_cash'
+                                          ? AppColors.accentBlue
+                                          : AppColors.warning,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 18),
+
+                      // Pilih Metode Pembayaran dulu setelah dapat driver, baru Pantau Perjalanan
                       CustomButton(
-                        text: 'Pantau Perjalanan',
+                        text: booking.paymentStatus == 'unpaid'
+                            ? 'Pilih Metode Pembayaran'
+                            : 'Pantau Perjalanan',
+                        icon: booking.paymentStatus == 'unpaid'
+                            ? Icons.payments_rounded
+                            : Icons.navigation_rounded,
                         onPressed: () {
-                          Navigator.pushNamed(context, AppConstants.rideTrackingRoute);
+                          if (booking.paymentStatus == 'unpaid') {
+                            Navigator.pushNamed(
+                              context,
+                              AppConstants.paymentMethodsRoute,
+                              arguments: {
+                                'isCheckout': true,
+                                'totalAmount': booking.fareText,
+                                'nextRoute': AppConstants.rideTrackingRoute,
+                              },
+                            );
+                          } else {
+                            Navigator.pushNamed(context, AppConstants.rideTrackingRoute);
+                          }
                         },
                       ),
 
@@ -274,6 +361,11 @@ class DriverFoundScreen extends StatelessWidget {
                           if (orderId != null) {
                             unawaited(ApiService.instance
                                 .updateOrderStatus(orderId, 'cancelled'));
+                          }
+                          final docId = RideBookingStore.instance.firestoreOrderId;
+                          if (docId != null && docId.isNotEmpty) {
+                            unawaited(FirebaseService.instance
+                                .updateOrderStatus(docId, 'cancelled'));
                           }
                           RideBookingStore.instance.clearOrder();
                           Navigator.pop(context);

@@ -5,11 +5,13 @@ import '../../core/services/payment_store.dart';
 class PaymentSuccessScreen extends StatelessWidget {
   final String totalAmount;
   final String? methodName;
+  final String? nextRoute;
 
   const PaymentSuccessScreen({
     super.key,
     this.totalAmount = 'Rp 12.000',
     this.methodName,
+    this.nextRoute,
   });
 
   static const Color _navy = Color(0xFF0B2D5B);
@@ -98,10 +100,12 @@ class PaymentSuccessScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Pembayaran kamu berhasil diproses',
+                Text(
+                  nextRoute == AppConstants.rideTrackingRoute
+                      ? 'Pembayaran diterima! Driver siap menjemputmu.'
+                      : 'Pembayaran kamu berhasil diproses',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     color: _muted,
                     fontSize: 12,
                     fontWeight: FontWeight.w400,
@@ -188,7 +192,7 @@ class PaymentSuccessScreen extends StatelessWidget {
 
                 const Spacer(),
 
-                // Bottom CTA: Beri rating
+                // Bottom CTA: Pantau Perjalanan (jika bayar sebelum jalan) atau Beri rating
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                   child: SizedBox(
@@ -198,7 +202,7 @@ class PaymentSuccessScreen extends StatelessWidget {
                       onPressed: () {
                         Navigator.pushReplacementNamed(
                           context,
-                          AppConstants.ratingRoute,
+                          nextRoute ?? AppConstants.ratingRoute,
                         );
                       },
                       style: ElevatedButton.styleFrom(
@@ -209,9 +213,11 @@ class PaymentSuccessScreen extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: const Text(
-                        'Beri rating',
-                        style: TextStyle(
+                      child: Text(
+                        nextRoute == AppConstants.rideTrackingRoute
+                            ? 'Pantau Perjalanan'
+                            : 'Beri rating',
+                        style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),

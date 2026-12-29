@@ -15,6 +15,7 @@
             <a href="{{ route('admin.dashboard') }}" class="{{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">Dashboard</a>
             <a href="{{ route('admin.passengers.index') }}" class="{{ request()->routeIs('admin.passengers.*') ? 'active' : '' }}">Pengguna</a>
             <a href="{{ route('admin.drivers.index') }}" class="{{ request()->routeIs('admin.drivers.*') ? 'active' : '' }}">Driver</a>
+            <a href="{{ route('admin.trips.index') }}" class="{{ request()->routeIs('admin.trips.*') ? 'active' : '' }}">Perjalanan Driver</a>
             <a href="{{ route('admin.orders.index') }}" class="{{ request()->routeIs('admin.orders.*') ? 'active' : '' }}">Pesanan</a>
             <a href="{{ route('admin.payments.index') }}" class="{{ request()->routeIs('admin.payments.*') ? 'active' : '' }}">Pembayaran</a>
         </nav>

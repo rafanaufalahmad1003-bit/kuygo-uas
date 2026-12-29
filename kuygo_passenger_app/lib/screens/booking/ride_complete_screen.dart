@@ -10,6 +10,25 @@ class RideCompleteScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final booking = RideBookingStore.instance;
+    final isPaid = booking.paymentStatus == 'paid';
+    final isCash = booking.paymentStatus == 'pending_cash';
+    final hasMethodSelected = isPaid || isCash;
+    final badgeBg = isPaid
+        ? AppColors.successLight
+        : isCash
+            ? const Color(0xFFEFF5FF)
+            : AppColors.warningLight;
+    final badgeFg = isPaid
+        ? AppColors.success
+        : isCash
+            ? AppColors.accentBlue
+            : AppColors.warning;
+    final badgeText = isPaid
+        ? 'Lunas'
+        : isCash
+            ? 'Bayar Tunai ke Driver'
+            : 'Menunggu Pembayaran';
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
@@ -93,14 +112,14 @@ class RideCompleteScreen extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           decoration: BoxDecoration(
-                            color: AppColors.warningLight,
+                            color: badgeBg,
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Text(
-                            'Menunggu Pembayaran',
+                          child: Text(
+                            badgeText,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.warning),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badgeFg),
                           ),
                         ),
                       ],
@@ -174,6 +193,14 @@ class RideCompleteScreen extends StatelessWidget {
                       'Tarif ${booking.rideType} (${booking.distanceKm.toStringAsFixed(1)} km)',
                       booking.fareText,
                     ),
+                    if (booking.selectedPaymentName != null &&
+                        booking.selectedPaymentName!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _buildPriceRow(
+                        'Metode Pembayaran',
+                        booking.selectedPaymentName!,
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     const Divider(height: 1),
                     const SizedBox(height: 12),
@@ -200,9 +227,13 @@ class RideCompleteScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      'Silakan pilih metode pembayaran untuk menyelesaikan tagihan',
-                      style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                    Text(
+                      isPaid
+                          ? 'Pembayaran sudah lunas. Terima kasih telah menggunakan KuyGo!'
+                          : isCash
+                              ? 'Silakan lakukan pembayaran tunai langsung ke driver'
+                              : 'Silakan pilih metode pembayaran untuk menyelesaikan tagihan',
+                      style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                     ),
                   ],
                 ),
@@ -212,19 +243,54 @@ class RideCompleteScreen extends StatelessWidget {
 
               // ── Action Buttons ──
               CustomButton(
-                text: 'Pilih Metode Pembayaran',
-                icon: Icons.payments_rounded,
+                text: hasMethodSelected
+                    ? 'Beri Rating Driver'
+                    : 'Pilih Metode Pembayaran',
+                icon: hasMethodSelected
+                    ? Icons.star_rounded
+                    : Icons.payments_rounded,
                 onPressed: () {
-                  Navigator.pushNamed(
-                    context,
-                    AppConstants.paymentMethodsRoute,
-                    arguments: {
-                      'isCheckout': true,
-                      'totalAmount': booking.fareText,
-                    },
-                  );
+                  if (hasMethodSelected) {
+                    Navigator.pushReplacementNamed(
+                      context,
+                      AppConstants.ratingRoute,
+                    );
+                  } else {
+                    Navigator.pushNamed(
+                      context,
+                      AppConstants.paymentMethodsRoute,
+                      arguments: {
+                        'isCheckout': true,
+                        'totalAmount': booking.fareText,
+                      },
+                    );
+                  }
                 },
               ),
+
+              if (!isPaid && isCash) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: () {
+                    Navigator.pushNamed(
+                      context,
+                      AppConstants.paymentMethodsRoute,
+                      arguments: {
+                        'isCheckout': true,
+                        'totalAmount': booking.fareText,
+                      },
+                    );
+                  },
+                  child: const Text(
+                    'Ganti ke Pembayaran Online',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.accentBlue,
+                    ),
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 12),
 

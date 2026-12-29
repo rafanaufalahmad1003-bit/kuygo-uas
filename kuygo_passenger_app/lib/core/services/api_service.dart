@@ -227,14 +227,15 @@ class ApiService {
     return updateOrderStatus(orderId, 'accepted', driverId: driverId);
   }
 
-  /// Tandai order sudah dibayar (backend otomatis mencatat tabel payments).
+  /// Tandai order sudah dibayar (backend otomatis mencatat tabel payments saat status `paid`).
   Future<bool> payOrder({
     required int orderId,
     required String paymentMethod,
+    String paymentStatus = 'paid',
   }) async {
     final res = await _send('PATCH', '/orders/$orderId', body: {
       'payment_method': paymentMethod,
-      'payment_status': 'paid',
+      'payment_status': paymentStatus,
     });
     return res != null && res['success'] == true;
   }

@@ -9,11 +9,13 @@ import 'midtrans_webview_screen.dart';
 class PaymentMethodsScreen extends StatefulWidget {
   final String totalAmount;
   final bool isCheckout;
+  final String? nextRoute;
 
   const PaymentMethodsScreen({
     super.key,
     this.totalAmount = 'Rp 12.000',
     this.isCheckout = false,
+    this.nextRoute,
   });
 
   @override
@@ -68,21 +70,31 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     }
   }
 
-  ({bool isCheckout, String totalAmount}) _resolveRouteArgs() {
+  ({bool isCheckout, String totalAmount, String? nextRoute}) _resolveRouteArgs() {
     final routeArg = ModalRoute.of(context)?.settings.arguments;
     if (routeArg is Map<String, dynamic>) {
       final total = routeArg['totalAmount'];
       final checkout = routeArg['isCheckout'];
+      final next = routeArg['nextRoute'];
       return (
         isCheckout: checkout is bool ? checkout : widget.isCheckout,
         totalAmount:
             total is String && total.isNotEmpty ? total : widget.totalAmount,
+        nextRoute: next is String && next.isNotEmpty ? next : widget.nextRoute,
       );
     }
     if (routeArg is String && routeArg.isNotEmpty) {
-      return (isCheckout: true, totalAmount: routeArg);
+      return (
+        isCheckout: true,
+        totalAmount: routeArg,
+        nextRoute: widget.nextRoute,
+      );
     }
-    return (isCheckout: widget.isCheckout, totalAmount: widget.totalAmount);
+    return (
+      isCheckout: widget.isCheckout,
+      totalAmount: widget.totalAmount,
+      nextRoute: widget.nextRoute,
+    );
   }
 
   void _confirmPaymentMethod() {
@@ -130,13 +142,16 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
     setState(() => _processing = true);
     try {
+      final resolvedNextRoute = _resolveRouteArgs().nextRoute;
       if (chosen.id == 'tunai') {
+        final isPreTrip = resolvedNextRoute == AppConstants.rideTrackingRoute;
         await ApiService.instance.payOrder(
           orderId: orderId,
           paymentMethod: chosen.id,
+          paymentStatus: isPreTrip ? 'unpaid' : 'paid',
         );
         if (!mounted) return;
-        _goToSuccess(chosen, totalText, booking);
+        _goToSuccess(chosen, totalText, booking, nextRoute: resolvedNextRoute);
         return;
       }
 
@@ -195,24 +210,54 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
   void _goToSuccess(
     PaymentMethodOption chosen,
     String totalText,
-    RideBookingStore booking,
-  ) {
-    FirebaseService.instance.recordPayment(
-      paymentMethodId: chosen.id,
-      paymentMethodName: chosen.name,
-      totalAmount: totalText,
-      orderId: booking.orderCode,
-      driverUid: booking.driverUid,
+    RideBookingStore booking, {
+    String? nextRoute,
+  }) {
+    final resolvedNext = nextRoute ?? _resolveRouteArgs().nextRoute;
+    final isCashPreTrip =
+        chosen.id == 'tunai' && resolvedNext == AppConstants.rideTrackingRoute;
+    final status = isCashPreTrip ? 'pending_cash' : 'paid';
+
+    booking.setPaymentSelection(
+      methodId: chosen.id,
+      methodName: chosen.name,
+      status: status,
     );
+
+    if (!isCashPreTrip) {
+      FirebaseService.instance.recordPayment(
+        paymentMethodId: chosen.id,
+        paymentMethodName: chosen.name,
+        totalAmount: totalText,
+        orderId: booking.orderCode,
+        driverUid: booking.driverUid,
+      );
+    }
     final docId = booking.firestoreOrderId;
     if (docId != null && docId.isNotEmpty) {
       FirebaseService.instance.updateOrderPaymentStatus(
         orderDocId: docId,
-        paymentStatus: chosen.id == 'tunai' ? 'pending_cash' : 'paid',
+        paymentStatus: status,
         paymentMethodId: chosen.id,
         paymentMethodName: chosen.name,
       );
     }
+
+    if (isCashPreTrip) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pembayaran Tunai dipilih. Silakan bayar langsung ke driver.'),
+          backgroundColor: _navy,
+        ),
+      );
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppConstants.rideTrackingRoute,
+        (route) => route.settings.name == AppConstants.homeRoute || route.isFirst,
+      );
+      return;
+    }
+
     Navigator.pushNamedAndRemoveUntil(
       context,
       AppConstants.paymentSuccessRoute,
@@ -220,6 +265,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       arguments: {
         'totalAmount': totalText,
         'methodName': chosen.name,
+        if (resolvedNext != null) 'nextRoute': resolvedNext,
       },
     );
   }
