@@ -4125,49 +4125,99 @@ class EarningsPage extends StatefulWidget {
   State<EarningsPage> createState() => _EarningsPageState();
 }
 
-class _EarningsPageState extends State<EarningsPage> {
-  static const _fallbackItems = <(String, String, int)>[
-    ('07 Oktober', 'GoPay', 12000),
-    ('06 Oktober', 'Midtrans / QRIS', 22000),
-    ('05 Oktober', 'Tunai / Cash', 16000),
-    ('04 Oktober', 'GoPay', 20000),
-    ('03 Oktober', 'Tunai / Cash', 15000),
-  ];
+class _FinanceEntry {
+  final String id;
+  final String label;
+  final String subtitle;
+  final int amount;
+  final int millis;
+  final bool isExpense;
+  final Map<String, dynamic>? rawExpense;
 
+  const _FinanceEntry({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.amount,
+    required this.millis,
+    required this.isExpense,
+    this.rawExpense,
+  });
+}
+
+class _DailyChartBucket {
+  final String dayLabel;
+  final String dateKey;
+  int income = 0;
+  int expense = 0;
+
+  _DailyChartBucket({
+    required this.dayLabel,
+    required this.dateKey,
+  });
+}
+
+class _EarningsPageState extends State<EarningsPage> {
   bool _loading = true;
   bool _fromFirestore = false;
-  int _total = 0;
-  int _count = 0;
-  List<(String, String, int)> _items = const [];
+  int _totalIncome = 0;
+  int _totalExpense = 0;
+  int _orderCount = 0;
+  int _filterIndex = 0; // 0: Semua, 1: Pendapatan, 2: Pengeluaran
+  int? _selectedDayIndex;
+
+  List<_FinanceEntry> _incomeEntries = const [];
+  List<_FinanceEntry> _expenseEntries = const [];
+  List<Map<String, dynamic>> _rawExpenses = const [];
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _paymentsSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _expensesSub;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadEarnings());
+    _listenRealtimeFinance();
   }
 
-  Future<void> _loadEarnings() async {
+  @override
+  void dispose() {
+    _paymentsSub?.cancel();
+    _expensesSub?.cancel();
+    super.dispose();
+  }
+
+  String _formatMillis(int millis) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day}/${dt.month}/${dt.year} • $hh:$mm';
+  }
+
+  void _listenRealtimeFinance() {
+    _paymentsSub?.cancel();
+    _expensesSub?.cancel();
+
     final fb = FirebaseService.instance;
     final uid = fb.currentUid;
     if (!fb.isInitialized || fb.firestore == null || uid == null) {
-      if (!mounted) return;
       setState(() {
         _loading = false;
         _fromFirestore = false;
-        _items = _fallbackItems;
-        _count = _fallbackItems.length;
-        _total = _fallbackItems.fold(0, (a, b) => a + b.$3);
+        _incomeEntries = const [];
+        _expenseEntries = const [];
+        _totalIncome = 0;
+        _totalExpense = 0;
+        _orderCount = 0;
       });
       return;
     }
 
-    try {
-      final snap = await fb.firestore!
-          .collection('payments')
-          .where('driverUid', isEqualTo: uid)
-          .get();
-
-      final rows = <(String, String, int, int)>[];
+    _paymentsSub = fb.firestore!
+        .collection('payments')
+        .where('driverUid', isEqualTo: uid)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      final list = <_FinanceEntry>[];
       var sum = 0;
       for (final doc in snap.docs) {
         final d = doc.data();
@@ -4176,105 +4226,562 @@ class _EarningsPageState extends State<EarningsPage> {
         final method = (d['methodName'] ?? 'Pembayaran').toString();
         final orderId = (d['orderId'] ?? doc.id).toString();
         final ts = d['paidAt'];
-        var millis = 0;
-        var label = orderId;
-        if (ts is Timestamp) {
-          final dt = ts.toDate().toLocal();
-          millis = dt.millisecondsSinceEpoch;
-          final hh = dt.hour.toString().padLeft(2, '0');
-          final mm = dt.minute.toString().padLeft(2, '0');
-          label = '${dt.day}/${dt.month}/${dt.year} • $hh:$mm';
-        }
-        rows.add((label, method, amount, millis));
+        final millis = ts is Timestamp
+            ? ts.toDate().toLocal().millisecondsSinceEpoch
+            : DateTime.now().millisecondsSinceEpoch;
+        final dateLabel = ts is Timestamp ? _formatMillis(millis) : orderId;
+        list.add(_FinanceEntry(
+          id: doc.id,
+          label: dateLabel,
+          subtitle: '$method • #$orderId',
+          amount: amount,
+          millis: millis,
+          isExpense: false,
+        ));
       }
-      rows.sort((a, b) => b.$4.compareTo(a.$4));
-
-      if (!mounted) return;
-      if (rows.isEmpty) {
-        setState(() {
-          _loading = false;
-          _fromFirestore = true;
-          _items = const [];
-          _total = 0;
-          _count = 0;
-        });
-      } else {
-        setState(() {
-          _loading = false;
-          _fromFirestore = true;
-          _items = rows.map((r) => (r.$1, r.$2, r.$3)).toList();
-          _total = sum;
-          _count = rows.length;
-        });
-      }
-    } catch (_) {
-      if (!mounted) return;
+      list.sort((a, b) => b.millis.compareTo(a.millis));
       setState(() {
         _loading = false;
-        _fromFirestore = false;
-        _items = _fallbackItems;
-        _count = _fallbackItems.length;
-        _total = _fallbackItems.fold(0, (a, b) => a + b.$3);
+        _fromFirestore = true;
+        _incomeEntries = list;
+        _totalIncome = sum;
+        _orderCount = list.length;
       });
+    }, onError: (_) {
+      if (mounted) setState(() => _loading = false);
+    });
+
+    _expensesSub = fb.firestore!
+        .collection('drivers')
+        .doc(uid)
+        .snapshots()
+        .listen((doc) {
+      if (!mounted) return;
+      final rawList = doc.data()?['expenses'];
+      final parsedRaw = <Map<String, dynamic>>[];
+      final list = <_FinanceEntry>[];
+      var sum = 0;
+      if (rawList is List) {
+        for (final item in rawList) {
+          if (item is Map) {
+            final map = Map<String, dynamic>.from(item);
+            parsedRaw.add(map);
+            final amount = (map['amount'] is num)
+                ? (map['amount'] as num).toInt()
+                : _parseRupiah((map['amount'] ?? '0').toString());
+            sum += amount;
+            final millis = (map['millis'] is num)
+                ? (map['millis'] as num).toInt()
+                : DateTime.now().millisecondsSinceEpoch;
+            final category = (map['category'] ?? 'Operasional').toString();
+            final note = (map['note'] ?? '').toString().trim();
+            list.add(_FinanceEntry(
+              id: (map['id'] ?? '$millis').toString(),
+              label: _formatMillis(millis),
+              subtitle: note.isEmpty ? category : '$category • $note',
+              amount: amount,
+              millis: millis,
+              isExpense: true,
+              rawExpense: map,
+            ));
+          }
+        }
+      }
+      list.sort((a, b) => b.millis.compareTo(a.millis));
+      setState(() {
+        _loading = false;
+        _fromFirestore = true;
+        _rawExpenses = parsedRaw;
+        _expenseEntries = list;
+        _totalExpense = sum;
+      });
+    }, onError: (_) {});
+  }
+
+  Future<void> _refreshAll() async {
+    _listenRealtimeFinance();
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+  }
+
+  List<_DailyChartBucket> _build7DayBuckets() {
+    final now = DateTime.now();
+    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    final buckets = <_DailyChartBucket>[];
+    final byKey = <String, _DailyChartBucket>{};
+
+    for (var i = 6; i >= 0; i--) {
+      final d = DateTime(now.year, now.month, now.day).subtract(Duration(days: i));
+      final key = '${d.year}-${d.month}-${d.day}';
+      final label = i == 0 ? 'Hari ini' : dayNames[d.weekday % 7];
+      final b = _DailyChartBucket(dayLabel: label, dateKey: key);
+      buckets.add(b);
+      byKey[key] = b;
     }
+
+    for (final e in _incomeEntries) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+      final key = '${dt.year}-${dt.month}-${dt.day}';
+      byKey[key]?.income += e.amount;
+    }
+    for (final e in _expenseEntries) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(e.millis).toLocal();
+      final key = '${dt.year}-${dt.month}-${dt.day}';
+      byKey[key]?.expense += e.amount;
+    }
+    return buckets;
+  }
+
+  Future<void> _saveExpense({
+    required String category,
+    required int amount,
+    required String note,
+  }) async {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) return;
+    final nowMillis = DateTime.now().millisecondsSinceEpoch;
+    final entry = <String, dynamic>{
+      'id': 'exp_$nowMillis',
+      'category': category,
+      'amount': amount,
+      'note': note.trim(),
+      'millis': nowMillis,
+    };
+    final updated = [..._rawExpenses, entry];
+    await fb.firestore!
+        .collection('drivers')
+        .doc(uid)
+        .set({'expenses': updated}, SetOptions(merge: true));
+  }
+
+  Future<void> _deleteExpense(String expenseId) async {
+    final fb = FirebaseService.instance;
+    final uid = fb.currentUid;
+    if (!fb.isInitialized || fb.firestore == null || uid == null) return;
+    final updated = _rawExpenses
+        .where((e) => (e['id'] ?? '').toString() != expenseId)
+        .toList();
+    await fb.firestore!
+        .collection('drivers')
+        .doc(uid)
+        .set({'expenses': updated}, SetOptions(merge: true));
+  }
+
+  void _showAddExpenseSheet() {
+    final amountCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    var category = 'Bensin / BBM';
+    const categories = [
+      'Bensin / BBM',
+      'Servis / Oli',
+      'Parkir / Tol',
+      'Pulsa / Kuota',
+      'Makan / Minum',
+      'Lainnya',
+    ];
+    var saving = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            16,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: line,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Catat Pengeluaran Driver',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: deep),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Tersimpan real-time ke database Firebase untuk menghitung pendapatan bersih.',
+                style: TextStyle(fontSize: 12, color: grey),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: categories.map((cat) {
+                  final active = cat == category;
+                  return ChoiceChip(
+                    label: Text(cat, style: TextStyle(fontSize: 12, color: active ? Colors.white : deep)),
+                    selected: active,
+                    selectedColor: navy,
+                    showCheckmark: false,
+                    onSelected: (_) => setModalState(() => category = cat),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: amountCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: 'Nominal Pengeluaran (Rp)',
+                  hintText: 'Contoh: 25000',
+                  prefixText: 'Rp ',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Catatan (opsional)',
+                  hintText: 'Contoh: Pertalite penuh',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Btn(
+                'Simpan Pengeluaran',
+                () async {
+                  if (saving) return;
+                  final amount = int.tryParse(amountCtrl.text.trim()) ?? 0;
+                  if (amount <= 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Masukkan nominal pengeluaran yang valid.')),
+                    );
+                    return;
+                  }
+                  setModalState(() => saving = true);
+                  await _saveExpense(
+                    category: category,
+                    amount: amount,
+                    note: noteCtrl.text,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                loading: saving,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _compactRp(int val) {
+    if (val >= 1000000) {
+      return '${(val / 1000000).toStringAsFixed(1)}jt';
+    }
+    if (val >= 1000) {
+      return '${(val / 1000).round()}rb';
+    }
+    return '$val';
   }
 
   @override
   Widget build(BuildContext c) {
-    final avg = _count == 0 ? 0 : (_total / _count).round();
+    final netIncome = _totalIncome - _totalExpense;
+    final buckets = _build7DayBuckets();
+    var maxBar = 10000;
+    for (final b in buckets) {
+      if (b.income > maxBar) maxBar = b.income;
+      if (b.expense > maxBar) maxBar = b.expense;
+    }
+
+    final combined = <_FinanceEntry>[
+      if (_filterIndex != 2) ..._incomeEntries,
+      if (_filterIndex != 1) ..._expenseEntries,
+    ]..sort((a, b) => b.millis.compareTo(a.millis));
+
+    final selectedBucket = (_selectedDayIndex != null &&
+            _selectedDayIndex! >= 0 &&
+            _selectedDayIndex! < buckets.length)
+        ? buckets[_selectedDayIndex!]
+        : buckets.last;
+
     return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _showAddExpenseSheet,
+        backgroundColor: navy,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Catat Pengeluaran', style: TextStyle(fontWeight: FontWeight.w700)),
+      ),
       body: Column(children: [
-        const Header('Pendapatan'),
+        const Header('Pendapatan & Pengeluaran'),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _loadEarnings,
-            child: ListView(padding: const EdgeInsets.all(16), children: [
+            onRefresh: _refreshAll,
+            child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
+              // ── Kartu Ringkasan Bersih ──
               Box(Column(children: [
-                Text(
-                  _fromFirestore
-                      ? 'Total Pendapatan (Firestore)'
-                      : 'Total Pendapatan (Mode Demo)',
-                  style: const TextStyle(color: grey),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: _fromFirestore ? const Color(0xFF2EB872) : Colors.amber,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _fromFirestore
+                          ? 'Pendapatan Bersih (Real-Time Firestore)'
+                          : 'Belum terhubung ke Firebase',
+                      style: const TextStyle(color: grey, fontSize: 12),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 _loading
                     ? const Padding(
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: CircularProgressIndicator(),
                       )
                     : Text(
-                        rp(_total),
-                        style: const TextStyle(
+                        netIncome < 0 ? '-${rp(netIncome.abs())}' : rp(netIncome),
+                        style: TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w800,
-                          color: navy,
+                          color: netIncome < 0 ? red : navy,
                         ),
                       ),
-                Text(
-                  _fromFirestore
-                      ? 'Tersinkron otomatis dari transaksi lunas'
-                      : 'Hubungkan Firebase untuk data real-time',
-                  style: const TextStyle(color: grey, fontSize: 12),
-                ),
-                const Divider(height: 28),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                  Stat('Order selesai', '$_count'),
-                  Stat('Rata-rata per order', rp(avg)),
+                const Divider(height: 24),
+                Row(children: [
+                  Expanded(
+                    child: Column(children: [
+                      const Text('Pendapatan', style: TextStyle(color: grey, fontSize: 11)),
+                      const SizedBox(height: 2),
+                      Text(
+                        rp(_totalIncome),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2EB872), fontSize: 14),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 30, child: VerticalDivider()),
+                  Expanded(
+                    child: Column(children: [
+                      const Text('Pengeluaran', style: TextStyle(color: grey, fontSize: 11)),
+                      const SizedBox(height: 2),
+                      Text(
+                        rp(_totalExpense),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: red, fontSize: 14),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 30, child: VerticalDivider()),
+                  Expanded(
+                    child: Column(children: [
+                      const Text('Order', style: TextStyle(color: grey, fontSize: 11)),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$_orderCount',
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: deep, fontSize: 14),
+                      ),
+                    ]),
+                  ),
                 ]),
               ])),
+
+              const SizedBox(height: 14),
+
+              // ── Grafik Pendapatan vs Pengeluaran 7 Hari Terakhir ──
+              Box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Grafik 7 Hari Terakhir',
+                        style: TextStyle(fontWeight: FontWeight.w800, color: deep, fontSize: 15),
+                      ),
+                    ),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Container(width: 10, height: 10, decoration: BoxDecoration(color: const Color(0xFF2EB872), borderRadius: BorderRadius.circular(3))),
+                      const SizedBox(width: 4),
+                      const Text('Masuk', style: TextStyle(fontSize: 11, color: grey)),
+                      const SizedBox(width: 10),
+                      Container(width: 10, height: 10, decoration: BoxDecoration(color: red, borderRadius: BorderRadius.circular(3))),
+                      const SizedBox(width: 4),
+                      const Text('Keluar', style: TextStyle(fontSize: 11, color: grey)),
+                    ]),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        selectedBucket.dayLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: deep),
+                      ),
+                      Flexible(
+                        child: Text(
+                          '+${rp(selectedBucket.income)}  |  -${rp(selectedBucket.expense)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: navy),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 150,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      // Skala Y
+                      SizedBox(
+                        width: 40,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_compactRp(maxBar), style: const TextStyle(fontSize: 10, color: grey)),
+                            Text(_compactRp(maxBar ~/ 2), style: const TextStyle(fontSize: 10, color: grey)),
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 20),
+                              child: Text('0', style: TextStyle(fontSize: 10, color: grey)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      // 7 Hari Bar Berpasangan
+                      for (var i = 0; i < buckets.length; i++)
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _selectedDayIndex = i),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                                    decoration: BoxDecoration(
+                                      color: _selectedDayIndex == i
+                                          ? navy.withValues(alpha: 0.06)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        AnimatedContainer(
+                                          duration: const Duration(milliseconds: 300),
+                                          width: 10,
+                                          height: buckets[i].income == 0
+                                              ? 4
+                                              : (buckets[i].income / maxBar * 112).clamp(6.0, 112.0),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF2EB872),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        AnimatedContainer(
+                                          duration: const Duration(milliseconds: 300),
+                                          width: 10,
+                                          height: buckets[i].expense == 0
+                                              ? 4
+                                              : (buckets[i].expense / maxBar * 112).clamp(6.0, 112.0),
+                                          decoration: BoxDecoration(
+                                            color: red,
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  buckets[i].dayLabel == 'Hari ini' ? 'Kini' : buckets[i].dayLabel,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: (i == buckets.length - 1 || _selectedDayIndex == i)
+                                        ? FontWeight.w800
+                                        : FontWeight.w500,
+                                    color: (i == buckets.length - 1 || _selectedDayIndex == i) ? navy : grey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ])),
+
               const SizedBox(height: 16),
-              const Text(
-                'Riwayat Pendapatan',
-                style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16),
+
+              // ── Filter Riwayat Transaksi ──
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Riwayat Keuangan',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: deep, fontSize: 16),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        ChoiceChip(
+                          label: Text(['Semua', 'Masuk', 'Keluar'][i], style: TextStyle(fontSize: 11, color: _filterIndex == i ? Colors.white : navy)),
+                          selected: _filterIndex == i,
+                          selectedColor: navy,
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(() => _filterIndex = i),
+                        ),
+                    ],
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
-              if (!_loading && _items.isEmpty)
+              if (!_loading && combined.isEmpty)
                 const Box(
                   Center(
                     child: Padding(
                       padding: EdgeInsets.symmetric(vertical: 18),
                       child: Text(
-                        'Belum ada transaksi selesai.\nSelesaikan order untuk melihat pendapatan real-time.',
+                        'Belum ada transaksi pendapatan atau pengeluaran.\nSelesaikan order atau catat pengeluaran di tombol kanan bawah.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: grey),
                       ),
@@ -4282,23 +4789,55 @@ class _EarningsPageState extends State<EarningsPage> {
                   ),
                 )
               else
-                for (final e in _items)
+                for (final e in combined)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Box(
                       Row(children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: e.isExpense
+                              ? const Color(0xFFFFEBEE)
+                              : const Color(0xFFE6F7EE),
+                          child: Icon(
+                            e.isExpense ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                            size: 18,
+                            color: e.isExpense ? red : const Color(0xFF2EB872),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(e.$1, style: const TextStyle(fontWeight: FontWeight.w600, color: deep)),
-                              Text(e.$2, style: const TextStyle(color: grey, fontSize: 12)),
+                              Text(
+                                e.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600, color: deep),
+                              ),
+                              Text(e.label, style: const TextStyle(color: grey, fontSize: 12)),
                             ],
                           ),
                         ),
-                        Text(rp(e.$3), style: const TextStyle(fontWeight: FontWeight.w700, color: navy)),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${e.isExpense ? '-' : '+'}${rp(e.amount)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: e.isExpense ? red : const Color(0xFF2EB872),
+                          ),
+                        ),
+                        if (e.isExpense) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: grey),
+                            tooltip: 'Hapus pengeluaran',
+                            onPressed: () => unawaited(_deleteExpense(e.id)),
+                          ),
+                        ],
                       ]),
-                      pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     ),
                   ),
             ]),
